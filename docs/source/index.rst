@@ -5,6 +5,13 @@
 
 :html_theme.sidebar_secondary.remove: true
 
+.. raw:: html
+
+   <p class="landing-logo">
+     <img class="only-light" src="_static/branding/ir-sim-logo-light.svg" alt="IR-SIM logo">
+     <img class="only-dark" src="_static/branding/ir-sim-logo-dark.svg" alt="IR-SIM logo">
+   </p>
+
 .. rst-class:: landing-hero
 
 ==================================
@@ -66,8 +73,9 @@ See IR-SIM in action
            :width: 70%
            :alt: Multi-Robot RVO Collision Avoidance
 
-        +++
-        Multi-Robot RVO Collision Avoidance
+        .. card-footer::
+
+            Multi-Robot RVO Collision Avoidance
 
     .. grid-item-card::
         :shadow: lg
@@ -77,8 +85,9 @@ See IR-SIM in action
            :width: 70%
            :alt: 200-Agent ORCA via pyrvo
 
-        +++
-        200-Agent ORCA via pyrvo
+        .. card-footer::
+
+            200-Agent ORCA via pyrvo
 
     .. grid-item-card::
         :shadow: lg
@@ -88,8 +97,9 @@ See IR-SIM in action
            :width: 70%
            :alt: Social Force Model (SFM)
 
-        +++
-        Social Force Model (SFM)
+        .. card-footer::
+
+            Social Force Model (SFM)
 
     .. grid-item-card::
         :shadow: lg
@@ -99,8 +109,9 @@ See IR-SIM in action
            :width: 70%
            :alt: Ackermann Robot with 2D LiDAR
 
-        +++
-        Ackermann Robot with 2D LiDAR
+        .. card-footer::
+
+            Ackermann Robot with 2D LiDAR
 
     .. grid-item-card::
         :shadow: lg
@@ -110,8 +121,9 @@ See IR-SIM in action
            :width: 70%
            :alt: Field-of-View Detection
 
-        +++
-        Field-of-View Detection
+        .. card-footer::
+
+            Field-of-View Detection
 
     .. grid-item-card::
         :shadow: lg
@@ -121,8 +133,9 @@ See IR-SIM in action
            :width: 70%
            :alt: HM3D / MatterPort3D Grid Map
 
-        +++
-        HM3D / MatterPort3D Grid Map
+        .. card-footer::
+
+            HM3D / MatterPort3D Grid Map
 
     .. grid-item-card::
         :shadow: lg
@@ -132,8 +145,9 @@ See IR-SIM in action
            :width: 70%
            :alt: Dynamic Random Obstacles
 
-        +++
-        Dynamic Random Obstacles
+        .. card-footer::
+
+            Dynamic Random Obstacles
 
     .. grid-item-card::
         :shadow: lg
@@ -143,8 +157,9 @@ See IR-SIM in action
            :width: 70%
            :alt: Keyboard Control
 
-        +++
-        Keyboard Control
+        .. card-footer::
+
+            Keyboard Control
 
     .. grid-item-card::
         :shadow: lg
@@ -154,8 +169,9 @@ See IR-SIM in action
            :width: 70%
            :alt: Fog-of-Map Exploration
 
-        +++
-        Fog-of-Map Exploration
+        .. card-footer::
+
+            Fog-of-Map Exploration
 
 Capabilities
 ============
@@ -168,7 +184,7 @@ Capabilities
    * - **Sensors**
      - 2D LiDAR · 2D FMCW LiDAR · Contact sensor · FOV detector
    * - **Geometries**
-     - Circle · Rectangle · Polygon · LineString · Binary grid map
+     - Circle · Rectangle · Polygon · Compound · LineString · Binary grid map
    * - **Behaviors**
      - dash · RVO · ORCA · SFM (Social Force Model)
 
@@ -191,9 +207,9 @@ Prefer conda or uv? Pick your installation method:
         :text-align: center
         :shadow: md
 
-        :bdg-success:`Recommended`
+        .. card-header::
 
-        ^^^
+            :bdg-success:`Recommended`
 
         Quick installation with pip
 
@@ -203,9 +219,9 @@ Prefer conda or uv? Pick your installation method:
         :text-align: center
         :shadow: md
 
-        :bdg-info:`Popular`
+        .. card-header::
 
-        ^^^
+            :bdg-info:`Popular`
 
         Installation in conda environment
 
@@ -215,9 +231,9 @@ Prefer conda or uv? Pick your installation method:
         :text-align: center
         :shadow: md
 
-        :bdg-warning:`Fast`
+        .. card-header::
 
-        ^^^
+            :bdg-warning:`Fast`
 
         Lightning-fast installation
 
@@ -248,8 +264,8 @@ Projects using IR-SIM
     .. grid-item-card:: Courses Using IR-SIM
         :shadow: md
 
-        * `COMP3356 Robotics <https://www.cs.hku.hk/index.php/programmes/course-offered?infile=2026/comp3356.html>`_ - The University of Hong Kong (HKU).
-        * `CS401 Intelligent Robotics <https://github.com/Intelligent-Robot-Course>`_ - Southern University of Science and Technology (SUSTech).
+        .. include:: courses.rst
+           :start-after: .. course-list-start
 
 If your publication, project, or course uses IR-SIM, we welcome you to propose it for inclusion via an issue or pull request.
 
@@ -260,16 +276,12 @@ If you find IR-SIM useful, please consider starring ⭐ the project on GitHub an
 
 .. code-block:: bibtex
 
-    @article{han2026ir,
-      title={IR-SIM: A Lightweight Declarative Simulator for Navigation Learning and Benchmarking},
-      author={Han, Ruihua and Wang, Shuai and Li, Chengyang and Gao, Rui and Wang, Xinyi and Liu, Zhe and Li, Guoliang and Lu, Yupu and Hao, Qi and Pan, Jia and Zhao, Hengshuang},
-      journal={arXiv preprint arXiv:2606.08729},
-      year={2026},
-      doi={10.48550/arXiv.2606.08729},
-      url={https://arxiv.org/abs/2606.08729},
-      eprint={2606.08729},
-      archivePrefix={arXiv},
-      primaryClass={cs.RO}
+    @inproceedings{han2027irsim,
+      title={{IR}-{SIM}: A Lightweight Declarative Simulator for Navigation Learning and Benchmarking},
+      author={Ruihua Han and Shuai Wang and Chengyang Li and Rui Gao and Xinyi Wang and Zhe Liu and Guoliang Li and Yupu Lu and Qi Hao and Jia Pan and Hengshuang Zhao},
+      booktitle={The Fifteenth International Conference on Learning Representations},
+      year={2027},
+      url={https://openreview.net/forum?id=VpmBLzRi9r}
     }
 
 .. toctree::

@@ -112,6 +112,9 @@ cd docs && make html
 - `keyboard_control.py`: Keyboard-based robot control (requires `pynput`)
 - `mouse_control.py`: Mouse-based interaction
 
+**Messages** (`irsim/msg/`):
+- `messages.py`: dependency-free, ROS-shaped snapshot types (`WorldState`, `ObjectState`, `Odometry`, `LaserScan`, `ContactState`, ...) returned by `env.get_msg()` and applied by `env.receive_msg()`
+
 ### Key Patterns
 
 - **YAML Configuration**: All scenarios defined in human-readable YAML files
@@ -139,11 +142,12 @@ irsim/                  # Main package
 │   ├── path_planners/  # Path planning (A*, RRT, RRT*, Informed RRT*, JPS, PRM)
 │   └── handler/        # Geometry and kinematics handlers
 ├── gui/                # Keyboard/mouse controls
+├── msg/                # Message types of env.get_msg() / env.receive_msg()
 ├── util/               # Utility functions
 └── config/             # Configuration parameters
 
-tests/                  # Pytest test suite (18 test files)
-usage/                  # Example YAML configs and scripts (27 examples)
+tests/                  # Pytest test suite (19 test files)
+usage/                  # Example YAML configs and scripts (28 examples)
 docs/                   # Sphinx documentation (multilingual: en, zh_CN)
 ```
 
@@ -228,9 +232,9 @@ Type checking uses `ty` with custom rule configurations in `pyproject.toml`.
 
 ## Citation
 
-- IR-SIM has an accompanying arXiv paper: *IR-SIM: A Lightweight Declarative Simulator for Navigation Learning and Benchmarking* ([arXiv:2606.08729](https://arxiv.org/abs/2606.08729)).
+- IR-SIM has an accompanying ICLR 2027 paper: *IR-SIM: A Lightweight Declarative Simulator for Navigation Learning and Benchmarking* (preprint: [arXiv:2606.08729](https://arxiv.org/abs/2606.08729)).
 - The canonical paper citation (BibTeX) lives in the README's `## Citation` section, alongside the arXiv badge in the header.
-- `CITATION.cff` at the repo root is the *software* citation (separate from the paper); keep its `version`/`date-released` in sync with releases.
+- `CITATION.cff` describes the software and lists the paper as the preferred citation. Update it only when the citation metadata changes.
 
 ## Release Checklist
 

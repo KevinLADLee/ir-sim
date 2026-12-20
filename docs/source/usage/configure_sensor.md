@@ -98,7 +98,21 @@ Update order
 The environment updates sensors after all objects have moved in a step. This avoids temporal skew in readings. If you control objects manually, either pass `sensor_step=True` to `ObjectBase.step(...)` or call `obj.sensor_step()` after updating object states.
 ```
 
+### Detecting objects with the LiDAR
+
+`obj.get_lidar_detected_objects()` lists the objects that a beam of the last scan ends on, and `obj.lidar_detect_object(other)` tests a single one. The beams stop at the first object in their way, so an object hidden behind another one is not detected. Range noise does not change the result, and both functions work with `lidar2d` and `fmcw_lidar2d` sensors.
+
+```python
+for obs in env.robot.get_lidar_detected_objects():
+    print(f"The lidar of the robot detects {obs.name}.")
+
+if env.robot.lidar_detect_object(env.obstacle_list[0]):
+    print("The first obstacle is in sight.")
+```
+
 ### Batched scanning and accuracy
+
+IR-SIM loads the batch caster and its optional Numba dependency on the first `lidar2d` scan. Worlds without LiDAR skip this startup cost.
 
 All ordinary `lidar2d` sensors of an environment are cast together in one batched pass: the first one to step after objects move casts every lidar, and the others read their scans from that pass. It uses the same polygon and map boundaries as individual scans. NumPy is always available; installing `ir-sim[fast]` adds a compiled Numba kernel, which is then used automatically. `ir-sim[all]` skips Numba on Intel macOS, where it has no prebuilt wheels, and if an installed Numba cannot compile the kernel, IR-SIM warns once and scans with NumPy.
 
@@ -421,6 +435,8 @@ The complete runnable example is available under `usage/26push_box_world/`.
 
 The YAML configuration file and Python Script below shows an example of objects within the field of view (FOV). The FOV is defined by the `fov` (float) and `fov_radius` (float) parameters in the object configuration. Each object has a FOV that can detect the robot within the FOV by the function `fov_detect_object()`. 
 
+The FOV does not account for occlusion: an object behind another one is still detected. When occlusion matters, give the object a LiDAR and use `get_lidar_detected_objects()` or `lidar_detect_object()`.
+
 
 ::::{tab-set} 
 
@@ -463,7 +479,7 @@ world:
 robot:
   - kinematics: {name: 'diff'}  # omni, diff, acker
     shape: {name: 'circle', radius: 0.4}
-    state: [10, 10, 0, 0]
+    state: [10, 10, 0]
     goal: [45, 45, 0]
     goal_threshold: 0.4
     vel_max: [3, 1]

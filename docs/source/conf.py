@@ -14,9 +14,9 @@ import os
 import sys
 import warnings
 
-# Add the project root to Python path
-sys.path.insert(0, os.path.abspath("../../"))
-sys.path.insert(0, os.path.abspath("."))
+_SOURCE_DIR = os.path.dirname(os.path.abspath(__file__))
+_PROJECT_ROOT = os.path.dirname(os.path.dirname(_SOURCE_DIR))
+sys.path[:0] = [_SOURCE_DIR, _PROJECT_ROOT]
 import importlib.metadata
 from importlib.metadata import PackageNotFoundError
 from unittest.mock import MagicMock
@@ -83,6 +83,9 @@ ENABLE_AUTOAPI = True
 # description" warnings; :ivar: keeps the descriptions without a second target.
 napoleon_use_ivar = True
 
+# Cards use explicit header/footer directives instead of legacy separators.
+sd_card_legacy_separators = False
+
 myst_enable_extensions = [
     "amsmath",
     "deflist",
@@ -102,7 +105,7 @@ templates_path = ["_templates"]
 # List of patterns, relative to source directory, that match files and
 # directories to ignore when looking for source files.
 # This pattern also affects html_static_path and html_extra_path.
-exclude_patterns = []
+exclude_patterns = ["_static/branding/README.md"]
 
 # Suppress specific warnings - using regex patterns to catch duplicate warnings
 suppress_warnings = [
@@ -132,7 +135,7 @@ nitpick_ignore = [
 
 # AutoAPI configuration - Automatic API documentation generation
 autoapi_type = "python"
-autoapi_dirs = ["../../irsim"]  # Path to your source code
+autoapi_dirs = [os.path.join(_PROJECT_ROOT, "irsim")]
 autoapi_root = "api"  # Directory where API docs will be generated
 autoapi_keep_files = True  # Keep generated files for inspection
 autoapi_add_toctree_entry = False  # Don't automatically add to main toctree
@@ -322,8 +325,24 @@ ogp_use_first_image = True
 # set a static `ogp_image` banner.
 
 
+def build_theme_gallery(app):
+    # Keep the simulator's runtime imports separate from the autodoc mocks.
+    import subprocess
+
+    subprocess.run(
+        [sys.executable, os.path.join(app.srcdir, "theme_gallery.py")],
+        env={
+            **os.environ,
+            "MPLBACKEND": "Agg",
+            "PYTHONPATH": _PROJECT_ROOT + os.pathsep + os.environ.get("PYTHONPATH", ""),
+        },
+        check=True,
+    )
+
+
 def setup(app):
     """Register custom Sphinx integrations."""
+    app.connect("builder-inited", build_theme_gallery)
     app.add_css_file("my_theme.css")
     if ENABLE_AUTOAPI:
         app.connect("autoapi-skip-member", autoapi_skip_member)

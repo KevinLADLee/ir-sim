@@ -509,6 +509,12 @@ class TestDrawPatch:
         )
         assert arr is not None
 
+    def test_invalid_arrow_style(self, ax_2d):
+        with pytest.raises(ValueError, match="requires a radius"):
+            draw_patch(ax_2d, "arrow", arrow_style="modern")
+        with pytest.raises(ValueError, match="Unknown arrow_style"):
+            draw_patch(ax_2d, "arrow", arrow_style="unknown")
+
     def test_draw_line(self, ax_2d):
         """Test drawing line."""
         line_vertices = np.array([[0.0, 1.0], [0.0, 1.0]])
@@ -723,7 +729,16 @@ class TestObjectPlot:
         assert obj.object_patch.get_linewidth() == 2.5
         plt.close(fig)
 
-    def test_compound_object_render_matches_collision_geometry(self):
+    def test_invalid_object_color_is_logged_and_raised(self, dummy_logger, monkeypatch):
+        obj = ObjectBase(shape={"name": "circle", "radius": 0.2})
+        _, ax = plt.subplots()
+        monkeypatch.setattr(dummy_logger, "error", Mock())
+        with pytest.raises(ValueError, match="invalid-color"):
+            obj.plot_object(ax, obj_color="invalid-color")
+        assert "invalid-color" in dummy_logger.error.call_args.args[0]
+
+    @pytest.mark.parametrize("step", [False, True])
+    def test_compound_object_render_matches_collision_geometry(self, step):
         obj = ObjectBase(
             shape={
                 "name": "compound",
@@ -742,6 +757,8 @@ class TestObjectPlot:
 
         fig, ax = plt.subplots()
         obj._init_plot(ax)
+        if step:
+            obj._step_plot()
 
         display_vertices = obj.object_patch.get_transform().transform(
             obj.object_patch.get_path().vertices
@@ -756,6 +773,83 @@ class TestObjectPlot:
 
         assert rendered_bounds == pytest.approx(obj.geometry.bounds, abs=1e-6)
         np.testing.assert_allclose(obj.object_patch.get_facecolor(), to_rgba("teal"))
+        plt.close(fig)
+
+    @pytest.mark.parametrize(
+        "shape",
+        [
+            {"name": "circle", "radius": 0.3},
+            {
+                "name": "compound",
+                "parts": [
+                    {"name": "rectangle", "length": 0.6, "width": 0.6},
+                    {
+                        "name": "rectangle",
+                        "length": 0.24,
+                        "width": 0.07,
+                        "pose": [0.0, 0.335, 0.0],
+                    },
+                ],
+            },
+            {
+                "name": "compound",
+                "parts": [
+                    {
+                        "name": "rectangle",
+                        "length": 1.2,
+                        "width": 0.6,
+                        "pose": [1.5, 0.0, 0.0],
+                    },
+                    {"name": "circle", "radius": 0.2, "pose": [2.3, 0.0, 0.0]},
+                ],
+            },
+        ],
+        ids=["circle", "compound", "compound_offset_parts"],
+    )
+    def test_arrow_starts_at_body_centroid(self, shape):
+        obj = ObjectBase(
+            shape=shape,
+            kinematics={"name": "diff"},
+            state=[2.0, 4.0, 0.0],
+        )
+
+        fig, ax = plt.subplots()
+        obj._init_plot(ax, show_arrow=True)
+        obj._state = np.array([[4.8], [3.2], [-0.3]])
+        obj._step_plot()
+
+        display = obj.arrow_patch.get_transform().transform(
+            obj.arrow_patch.get_path().vertices
+        )
+        vertices = ax.transData.inverted().transform(display)
+        tail = vertices[np.argmin(vertices @ [np.cos(-0.3), np.sin(-0.3)])]
+        rotation = np.array(
+            [[np.cos(-0.3), -np.sin(-0.3)], [np.sin(-0.3), np.cos(-0.3)]]
+        )
+        centroid = [4.8, 3.2] + rotation @ obj.original_centroid.ravel()
+        assert np.linalg.norm(tail - centroid) < 0.1
+        plt.close(fig)
+
+    @pytest.mark.parametrize("static", [False, True], ids=["dynamic", "static"])
+    def test_compound_arrow_starts_at_object_position_3d(self, static):
+        obj = ObjectBase(
+            shape={
+                "name": "compound",
+                "parts": [{"name": "rectangle", "length": 0.6, "width": 0.6}],
+            },
+            kinematics={"name": "diff"},
+            state=[2.0, 4.0, 0.0],
+            static=static,
+        )
+
+        fig = plt.figure()
+        ax = fig.add_subplot(projection="3d")
+        obj._init_plot(ax, show_arrow=True)
+        obj._step_plot()
+
+        vertices = np.asarray(obj.arrow_patch._segment3d)[:, :2]
+        tail = vertices[np.argmin(vertices[:, 0])]
+        assert np.linalg.norm(tail - [2.0, 4.0]) < 0.1
         plt.close(fig)
 
     def test_compound_goal_and_trail_use_original_geometry(self):
@@ -903,6 +997,7 @@ class TestObjectPlot:
         assert options.trajectory.alpha == 0.5
         assert options.text.alpha == 1.0
         assert options.trail.alpha == 0.7
+        assert options.trail.line_width == 0.8
         assert options.arrow.alpha == 1.0
         assert options.fov.alpha == 0.5
 

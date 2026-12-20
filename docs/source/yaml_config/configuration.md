@@ -10,6 +10,8 @@ A complete IR-SIM scene is described by up to five top-level keys: `world`, `rob
 
 In a combined configuration for multiple simulators, these keys may be nested under an optional top-level `irsim` mapping. IR-SIM reads and validates that mapping while leaving sibling simulator sections untouched. The filename passed to `irsim.make()` and used by `env.reload()` does not change.
 
+The drawing defaults below assume `theme: default` and an unchanged `palette_param`. A [theme](../themes.rst) can change these defaults for one environment. Explicit object, plot and sensor settings take precedence.
+
 ```{raw} html
 <div class="yaml-tree">
 <div class="yt-controls">
@@ -21,7 +23,6 @@ In a combined configuration for multiple simulators, these keys may be nested un
 <details open>
 <summary><a class="yt-key" href="#world-configuration">world</a><span class="yt-type yt-t-dict">dict</span><span class="yt-note">simulation environment</span><a class="yt-link" href="#world-configuration">full docs ›</a></summary>
 <div class="yt-body">
-  <div class="yt-leaf"><a class="yt-key" href="#p-w-name">name</a><span class="yt-type yt-t-str"><b class="yt-pill">str</b></span><span class="yt-def">"world"</span><span class="yt-desc">world name</span></div>
   <div class="yt-leaf"><a class="yt-key" href="#p-w-height">height</a><span class="yt-type yt-t-num"><b class="yt-pill">float</b></span><span class="yt-def">10</span><span class="yt-desc">world height (m, y-axis)</span></div>
   <div class="yt-leaf"><a class="yt-key" href="#p-w-width">width</a><span class="yt-type yt-t-num"><b class="yt-pill">float</b></span><span class="yt-def">10</span><span class="yt-desc">world width (m, x-axis)</span></div>
   <div class="yt-leaf"><a class="yt-key" href="#p-w-step-time">step_time</a><span class="yt-type yt-t-num"><b class="yt-pill">float</b></span><span class="yt-def">0.1</span><span class="yt-desc">simulation step (s)</span></div>
@@ -44,6 +45,7 @@ In a combined configuration for multiple simulators, these keys may be nested un
   <div class="yt-body">
     <div class="yt-leaf"><a class="yt-key" href="#p-w-plot">saved_figure</a><span class="yt-type yt-t-dict"><b class="yt-pill">dict</b></span><span class="yt-def">{dpi:100, bbox_inches:'tight'}</span></div>
     <div class="yt-leaf"><a class="yt-key" href="#p-w-plot">figure_pixels</a><span class="yt-type yt-t-list"><b class="yt-pill">list</b></span><span class="yt-def">[1000, 800]</span><span class="yt-desc">figure size in px</span></div>
+    <div class="yt-leaf"><a class="yt-key" href="#p-w-plot">theme</a><span class="yt-type yt-t-str"><b class="yt-pill">str</b></span><span class="yt-def">null</span></div>
     <div class="yt-leaf"><a class="yt-key" href="#p-w-plot">show_title</a><span class="yt-type yt-t-bool"><b class="yt-pill">bool</b></span><span class="yt-def">true</span></div>
     <div class="yt-leaf"><a class="yt-key" href="#p-w-plot">title</a><span class="yt-type yt-t-str"><b class="yt-pill">str</b></span><span class="yt-def">null</span><span class="yt-desc">custom title</span></div>
     <div class="yt-leaf"><a class="yt-key" href="#p-w-plot">no_axis</a><span class="yt-type yt-t-bool"><b class="yt-pill">bool</b></span><span class="yt-def">false</span></div>
@@ -78,7 +80,7 @@ In a combined configuration for multiple simulators, these keys may be nested un
   <div class="yt-leaf"><a class="yt-key" href="#p-o-description">description</a><span class="yt-type yt-t-str"><b class="yt-pill">str</b></span><span class="yt-def">null</span><span class="yt-desc">image label</span></div>
   <div class="yt-leaf"><a class="yt-key" href="#p-o-group">group</a><span class="yt-type yt-t-num"><b class="yt-pill">int</b></span><span class="yt-def">0</span></div>
   <div class="yt-leaf"><a class="yt-key" href="#p-o-group-name">group_name</a><span class="yt-type yt-t-str"><b class="yt-pill">str</b></span><span class="yt-def">null</span></div>
-  <div class="yt-leaf"><a class="yt-key" href="#p-o-unobstructed">unobstructed</a><span class="yt-type yt-t-bool"><b class="yt-pill">bool</b></span><span class="yt-def">false</span><span class="yt-desc">ignore collisions</span></div>
+  <div class="yt-leaf"><a class="yt-key" href="#p-o-unobstructed">unobstructed</a><span class="yt-type yt-t-bool"><b class="yt-pill">bool</b></span><span class="yt-def">false</span><span class="yt-desc">let others pass</span></div>
   <div class="yt-leaf"><a class="yt-key" href="#p-o-state-dim">state_dim</a><span class="yt-type yt-t-num"><b class="yt-pill">int</b></span><span class="yt-def">null</span></div>
   <div class="yt-leaf"><a class="yt-key" href="#p-o-vel-dim">vel_dim</a><span class="yt-type yt-t-num"><b class="yt-pill">int</b></span><span class="yt-def">null</span></div>
   <div class="yt-leaf"><a class="yt-key" href="#p-o-fov">fov</a><span class="yt-type yt-t-num"><b class="yt-pill">float</b></span><span class="yt-def">null</span><span class="yt-desc">field-of-view angle (rad)</span></div>
@@ -118,6 +120,7 @@ In a combined configuration for multiple simulators, these keys may be nested un
       <input class="yt-utab-radio" type="radio" name="yt-v-kinematics" id="yt-v-kin-acker">
       <div class="yt-leaf yt-uvar-row"><a class="yt-key" href="#p-o-kinematics">name</a><span class="yt-type yt-t-str"><b class="yt-pill">str</b></span><span class="yt-uvar-tabbar"><label for="yt-v-kin-diff">diff</label><label for="yt-v-kin-omni">omni</label><label for="yt-v-kin-omniang">omni_angular</label><label for="yt-v-kin-acker">acker</label></span></div>
       <div class="yt-leaf"><a class="yt-key" href="#p-o-kinematics">noise</a><span class="yt-type yt-t-bool"><b class="yt-pill">bool</b></span><span class="yt-def">false</span><span class="yt-desc">add velocity noise (all variants)</span></div>
+      <div class="yt-leaf"><a class="yt-key" href="#p-o-kinematics">tau</a><span class="yt-type yt-t-num"><b class="yt-pill">float</b></span><span class="yt-def">world drive_tau</span><span class="yt-desc">drive lag (s), contact mode (all variants)</span></div>
       <div class="yt-utabpanels">
         <div class="yt-utabpanel">
           <div class="yt-leaf"><a class="yt-key" href="#p-o-kinematics">alpha</a><span class="yt-type yt-t-list"><b class="yt-pill">list</b></span><span class="yt-def">[0.03, 0, 0, 0.03]</span><span class="yt-desc">noise params [α₁ … α₄]</span></div>
@@ -131,7 +134,7 @@ In a combined configuration for multiple simulators, these keys may be nested un
         <div class="yt-utabpanel">
           <div class="yt-leaf"><a class="yt-key" href="#p-o-kinematics">alpha</a><span class="yt-type yt-t-list"><b class="yt-pill">list</b></span><span class="yt-def">[0.03, 0, 0, 0.03]</span><span class="yt-desc">noise params</span></div>
           <div class="yt-leaf"><a class="yt-key" href="#p-o-kinematics">mode</a><span class="yt-type yt-t-str"><b class="yt-pill">str</b></span><span class="yt-def">"steer"</span><span class="yt-desc">steer | angular</span></div>
-          <div class="yt-leaf yt-uvar-note"><span class="yt-desc">wheelbase comes from <code>shape.wheelbase</code>.</span></div>
+          <div class="yt-leaf"><a class="yt-key" href="#p-o-kinematics">wheelbase</a><span class="yt-type yt-t-num"><b class="yt-pill">float</b></span><span class="yt-def">shape.wheelbase</span><span class="yt-desc">overrides the shape's; 1.0 if neither is set</span></div>
         </div>
       </div>
     </div>
@@ -153,12 +156,12 @@ In a combined configuration for multiple simulators, these keys may be nested un
           <div class="yt-leaf"><a class="yt-key" href="#p-o-shape">center</a><span class="yt-type yt-t-list"><b class="yt-pill">list</b></span><span class="yt-def">[0, 0]</span><span class="yt-desc">body-frame center</span></div>
           <div class="yt-leaf"><a class="yt-key" href="#p-o-shape">random_shape</a><span class="yt-type yt-t-bool"><b class="yt-pill">bool</b></span><span class="yt-def">false</span><span class="yt-desc">randomize radius</span></div>
           <div class="yt-leaf"><a class="yt-key" href="#p-o-shape">radius_range</a><span class="yt-type yt-t-list"><b class="yt-pill">list</b></span><span class="yt-def">[0.1, 1.0]</span><span class="yt-desc">when random_shape</span></div>
-          <div class="yt-leaf"><a class="yt-key" href="#p-o-shape">wheelbase</a><span class="yt-type yt-t-num"><b class="yt-pill">float</b></span><span class="yt-def">null</span><span class="yt-desc">required for acker</span></div>
+          <div class="yt-leaf"><a class="yt-key" href="#p-o-shape">wheelbase</a><span class="yt-type yt-t-num"><b class="yt-pill">float</b></span><span class="yt-def">null</span><span class="yt-desc">set for acker (steering falls back to 1.0)</span></div>
         </div>
         <div class="yt-utabpanel">
           <div class="yt-leaf"><a class="yt-key" href="#p-o-shape">length</a><span class="yt-type yt-t-num"><b class="yt-pill">float</b></span><span class="yt-def">1.0</span><span class="yt-desc">x-axis length</span></div>
           <div class="yt-leaf"><a class="yt-key" href="#p-o-shape">width</a><span class="yt-type yt-t-num"><b class="yt-pill">float</b></span><span class="yt-def">1.0</span><span class="yt-desc">y-axis width</span></div>
-          <div class="yt-leaf"><a class="yt-key" href="#p-o-shape">wheelbase</a><span class="yt-type yt-t-num"><b class="yt-pill">float</b></span><span class="yt-def">null</span><span class="yt-desc">required for acker</span></div>
+          <div class="yt-leaf"><a class="yt-key" href="#p-o-shape">wheelbase</a><span class="yt-type yt-t-num"><b class="yt-pill">float</b></span><span class="yt-def">null</span><span class="yt-desc">set for acker (steering falls back to 1.0)</span></div>
         </div>
         <div class="yt-utabpanel">
           <div class="yt-leaf"><a class="yt-key" href="#p-o-shape">vertices</a><span class="yt-type yt-t-list"><b class="yt-pill">list</b></span><span class="yt-def">unset</span><span class="yt-desc">[[x, y], …] body frame</span></div>
@@ -291,6 +294,7 @@ In a combined configuration for multiple simulators, these keys may be nested un
           <div class="yt-body">
             <div class="yt-leaf"><a class="yt-key" href="#p-o-sensors">alpha</a><span class="yt-type yt-t-num"><b class="yt-pill">float</b></span><span class="yt-def">0.3</span><span class="yt-desc">plot transparency</span></div>
             <div class="yt-leaf"><a class="yt-key" href="#p-o-sensors">color</a><span class="yt-type yt-t-str"><b class="yt-pill">str</b></span><span class="yt-def">"#CC3311"</span></div>
+            <div class="yt-leaf"><a class="yt-key" href="#p-o-sensors">hit_color</a><span class="yt-type yt-t-str"><b class="yt-pill">str</b></span><span class="yt-def">null</span></div>
           </div>
           </details>
         </div>
@@ -351,9 +355,11 @@ In a combined configuration for multiple simulators, these keys may be nested un
       <div class="yt-utabpanels">
         <div class="yt-utabpanel">
           <div class="yt-leaf"><a class="yt-key" href="#p-o-plot">obj_color</a><span class="yt-type yt-t-str"><b class="yt-pill">str</b></span><span class="yt-def">object's color</span><span class="yt-desc">outline / fill colour</span></div>
+          <div class="yt-leaf"><a class="yt-key" href="#p-o-plot">obj_edge_color</a><span class="yt-type yt-t-str"><b class="yt-pill">str</b></span><span class="yt-def">null</span></div>
           <div class="yt-leaf"><a class="yt-key" href="#p-o-plot">obj_alpha</a><span class="yt-type yt-t-num"><b class="yt-pill">float</b></span><span class="yt-def">1.0</span><span class="yt-desc">transparency 0–1</span></div>
           <div class="yt-leaf"><a class="yt-key" href="#p-o-plot">obj_linestyle</a><span class="yt-type yt-t-str"><b class="yt-pill">str</b></span><span class="yt-def">"-"</span><span class="yt-desc">outline line style</span></div>
           <div class="yt-leaf"><a class="yt-key" href="#p-o-plot">obj_linewidth</a><span class="yt-type yt-t-num"><b class="yt-pill">float</b></span><span class="yt-def">1.0</span></div>
+          <div class="yt-leaf"><a class="yt-key" href="#p-o-plot">outline_style</a><span class="yt-type yt-t-str"><b class="yt-pill">str</b></span><span class="yt-def">"classic"</span><span class="yt-desc">classic | ink</span></div>
           <div class="yt-leaf"><a class="yt-key" href="#p-o-plot">obj_zorder</a><span class="yt-type yt-t-num"><b class="yt-pill">int</b></span><span class="yt-def">3 / 1; image 2</span><span class="yt-desc">draw order (robot / obstacle / image)</span></div>
         </div>
         <div class="yt-utabpanel">
@@ -379,8 +385,9 @@ In a combined configuration for multiple simulators, these keys may be nested un
         </div>
         <div class="yt-utabpanel">
           <input type="checkbox" class="yt-gate" id="yt-g-arrow">
-          <div class="yt-leaf yt-gate-row"><a class="yt-key" href="#p-o-plot">show_arrow</a><span class="yt-type yt-t-bool"><b class="yt-pill">bool</b></span><span class="yt-def yt-def-off">false</span><span class="yt-def yt-def-on">true</span><span class="yt-desc">master switch: enables the keys below</span><label class="yt-switch" for="yt-g-arrow" title="preview enabled state"></label></div>
+          <div class="yt-leaf yt-gate-row"><a class="yt-key" href="#p-o-plot">show_arrow</a><span class="yt-type yt-t-bool"><b class="yt-pill">bool</b></span><span class="yt-def">kinematics</span><span class="yt-desc">on by default for non-static diff, omni_angular and acker</span><label class="yt-switch" for="yt-g-arrow" title="preview enabled state"></label></div>
           <div class="yt-gated">
+            <div class="yt-leaf"><a class="yt-key" href="#p-o-plot">arrow_style</a><span class="yt-type yt-t-str"><b class="yt-pill">str</b></span><span class="yt-def">"classic"</span></div>
             <div class="yt-leaf"><a class="yt-key" href="#p-o-plot">arrow_color</a><span class="yt-type yt-t-str"><b class="yt-pill">str</b></span><span class="yt-def">"#F0E442"</span></div>
             <div class="yt-leaf"><a class="yt-key" href="#p-o-plot">arrow_length</a><span class="yt-type yt-t-num"><b class="yt-pill">float</b></span><span class="yt-def">0.4</span></div>
             <div class="yt-leaf"><a class="yt-key" href="#p-o-plot">arrow_width</a><span class="yt-type yt-t-num"><b class="yt-pill">float</b></span><span class="yt-def">0.6</span></div>
@@ -397,7 +404,7 @@ In a combined configuration for multiple simulators, these keys may be nested un
             <div class="yt-leaf"><a class="yt-key" href="#p-o-plot">traj_width</a><span class="yt-type yt-t-num"><b class="yt-pill">float</b></span><span class="yt-def">object's width</span></div>
             <div class="yt-leaf"><a class="yt-key" href="#p-o-plot">traj_alpha</a><span class="yt-type yt-t-num"><b class="yt-pill">float</b></span><span class="yt-def">0.5</span></div>
             <div class="yt-leaf"><a class="yt-key" href="#p-o-plot">traj_zorder</a><span class="yt-type yt-t-num"><b class="yt-pill">int</b></span><span class="yt-def">0</span></div>
-            <div class="yt-leaf"><a class="yt-key" href="#p-o-plot">keep_traj_length</a><span class="yt-type yt-t-num"><b class="yt-pill">int</b></span><span class="yt-def">0</span><span class="yt-desc">0 = keep all</span></div>
+            <div class="yt-leaf"><a class="yt-key" href="#p-o-plot">keep_traj_length</a><span class="yt-type yt-t-num"><b class="yt-pill">int</b></span><span class="yt-def">0</span><span class="yt-desc">0 = keep all, inkwash = 15</span></div>
           </div>
         </div>
         <div class="yt-utabpanel">
@@ -407,7 +414,7 @@ In a combined configuration for multiple simulators, these keys may be nested un
             <div class="yt-leaf"><a class="yt-key" href="#p-o-plot">trail_freq</a><span class="yt-type yt-t-num"><b class="yt-pill">int</b></span><span class="yt-def">2</span><span class="yt-desc">plot every N steps</span></div>
             <div class="yt-leaf"><a class="yt-key" href="#p-o-plot">trail_type</a><span class="yt-type yt-t-str"><b class="yt-pill">str</b></span><span class="yt-def">object's shape</span></div>
             <div class="yt-leaf"><a class="yt-key" href="#p-o-plot">trail_edgecolor</a><span class="yt-type yt-t-str"><b class="yt-pill">str</b></span><span class="yt-def">object's color</span></div>
-            <div class="yt-leaf"><a class="yt-key" href="#p-o-plot">trail_linewidth</a><span class="yt-type yt-t-num"><b class="yt-pill">float</b></span><span class="yt-def">0.8</span></div>
+            <div class="yt-leaf"><a class="yt-key" href="#p-o-plot">trail_linewidth</a><span class="yt-type yt-t-num"><b class="yt-pill">float</b></span><span class="yt-def">Matplotlib default</span></div>
             <div class="yt-leaf"><a class="yt-key" href="#p-o-plot">trail_alpha</a><span class="yt-type yt-t-num"><b class="yt-pill">float</b></span><span class="yt-def">0.7</span></div>
             <div class="yt-leaf"><a class="yt-key" href="#p-o-plot">trail_fill</a><span class="yt-type yt-t-bool"><b class="yt-pill">bool</b></span><span class="yt-def">false</span></div>
             <div class="yt-leaf"><a class="yt-key" href="#p-o-plot">trail_color</a><span class="yt-type yt-t-str"><b class="yt-pill">str</b></span><span class="yt-def">object's color</span></div>
@@ -528,7 +535,7 @@ world:
   height: 10  # the height of the world
   width: 10   # the width of the world
   step_time: 0.1  # 10Hz calculate each step
-  sample_time: 0.1  # 10 Hz for render and data extraction 
+  sample_time: 0.1  # 10 Hz for rendering and recording
   offset: [0, 0] # the offset of the world on x and y 
   step_mode: 'internal'  # 'internal' or 'external'
   collision_mode: 'stop'  # 'stop', 'unobstructed', 'unobstructed_obstacles', 'contact'
@@ -588,11 +595,10 @@ This section outlines the configuration parameters available for the `world` sec
 
 | **Parameter**    | **Type**          | **Default** | **Description**                                                                                            |
 | ---------------- | ----------------- | ----------- | ---------------------------------------------------------------------------------------------------------- |
-| `name`           | `str`             | `"world"`   | Name of the world                                                                                          |
 | `height`         | `float`           | `10`        | Height of the world (meter)                                                                                |
 | `width`          | `float`           | `10`        | Width of the world (meter)                                                                                 |
 | `step_time`      | `float`           | `0.1`       | Time interval between simulation steps (in seconds)                                                        |
-| `sample_time`    | `float`           | `step_time` | Time interval between samples for rendering and data extraction (in seconds). Defaults to `step_time` if not specified. |
+| `sample_time`    | `float`           | `step_time` | Simulated seconds between rendered or recorded frames. Sensors update every step. |
 | `offset`         | `list` of `float` | `[0, 0]`    | Offset for the world's position in `[x, y]` coordinates                                                    |
 | `step_mode`      | `str`             | `"internal"` | State advancement mode. Support mode: `internal` or `external`                                          |
 | `control_mode`   | `str`             | `"auto"`    | Control mode of the simulation. Support mode: `auto` or `keyboard`                                         |
@@ -613,10 +619,6 @@ This section outlines the configuration parameters available for the `world` sec
 (world-properties)=
 ::::{dropdown} **world properties**
 
-(p-w-name)=
-**`name`** (`str`, default: `"world"`)
-: Defines the name of the world used in the simulation. This can be useful for identifying different simulation environments.
-
 (p-w-height)=
 **`height`** (`float`, default: `10`)
 : Specifies the vertical size of the world in units of meters in the Y-axis direction plotted on the screen.
@@ -627,13 +629,11 @@ This section outlines the configuration parameters available for the `world` sec
 
 (p-w-step-time)=
 **`step_time`** (`float`, default: `0.1`)
-: Determines the time interval between each simulation step. 
-  
-  **Performance Impact**: A smaller `step_time` results in a higher simulation frequency (e.g., `0.1` seconds corresponds to 10 Hz) but needs longer time to run the simulation.
+: Simulated seconds per step. With `step_time: 0.1`, ten calls to `env.step()` advance the clock by one second.
 
 (p-w-sample-time)=
 **`sample_time`** (`float`, default: `step_time`)
-: Defines the time interval for rendering the simulation and extracting data. This controls how frequently visual updates and data recordings occur. If not specified, defaults to the value of `step_time`. The ratio to `step_time` is truncated to a whole number of steps (at least one).
+: Simulated seconds between frames. IR-SIM rounds the ratio `sample_time / step_time` down to a whole number of steps, with a minimum of one. Sensors still update every step.
 
 (p-w-offset)=
 **`offset`** (`list` of `float`, default: `[0, 0]`)
@@ -666,14 +666,14 @@ This section outlines the configuration parameters available for the `world` sec
 : Defines how collisions between objects are handled in the simulation:
 
   **Options:**
-  - `stop`: Stops the movement of objects upon collision. (default)
-  - `unobstructed`: Allows objects to pass through each other without consideration of any collision.
-  - `unobstructed_obstacles`: Only allows obstacles to pass through each other without consideration of any collision. The robots will stop when they are in collision with the obstacles.
-  - `contact`: Objects are not stopped. After every step, overlapping objects are pushed apart along their contact normal as rigid bodies in a physics engine are, using [`mass`](#p-o-mass) and [`friction`](#p-o-friction): a robot pushes a box at its own speed while its traction beats the box's ground friction and stalls against a box too heavy for it, a box hit off-center turns, a released box slides to a stop, and an object without mass (a wall, a static obstacle, or the grid map) stops it while it slides along the surface. See [Physical properties and contact mode](../usage/configure_robots_obstacles.md#physical-properties-and-contact-mode).
+  - `stop` (default) stops objects that collide with a blocking object.
+  - `unobstructed` records collisions and lets all objects continue moving.
+  - `unobstructed_obstacles` lets obstacles continue moving. Robots still stop on collisions with blocking objects.
+  - `contact` resolves overlaps and reports contact forces. Robots can push, turn or stall against objects. See [Physical properties and contact mode](../usage/configure_robots_obstacles.md#physical-properties-and-contact-mode).
 
 (p-w-physics)=
 **`gravity`**, **`friction`**, **`restitution`**, **`drive_tau`** (`float`, defaults: `9.81`, `0.5`, `0`, `0`)
-: The physics the [`contact`](#p-w-collision-mode) collision mode works with, set once for the whole world. `gravity` is the acceleration that turns a body's `friction * mass` into its ground friction force. `friction`, `restitution` and `drive_tau` are what every object starts from: an object's own [`friction`](#p-o-friction) or [`restitution`](#p-o-restitution), or a `tau` under its [`kinematics`](#object-kinematics), overrides them. The defaults are the material defaults of PhysX and Isaac Lab, and robots track their commands instantly as Isaac's stiff default drives do at this step size, so a scene without these keys behaves like one of theirs; lower `friction` for a slippery floor, or set `drive_tau`, `0.2` s for a small base with a soft velocity loop, to give every robot a drive that follows commands with a lag.
+: `gravity` sets gravitational acceleration in m/s². Ground friction is `friction * mass * gravity`. Increase `restitution` for more bounce or `drive_tau` for a slower response to commands. Objects can override `friction` and `restitution` directly and `drive_tau` through `kinematics.tau`.
 
   ```yaml
   # Example usage
@@ -746,9 +746,10 @@ This section outlines the configuration parameters available for the `world` sec
   **Visualization Options:**
   - `saved_figure`: Default `dpi` is `100`; default format is `png`; default bbox_inches is `tight`. See [matplotlib.pyplot.savefig](https://matplotlib.org/stable/api/_as_gen/matplotlib.pyplot.savefig.html) for more details.
   - `figure_pixels`: Width and height of the figure in pixels. Default is `[1000, 800]`.
+  - `theme` selects a [theme](../themes.rst) by name. Setting `theme: default` has the same effect as omitting `theme`. Load a local file with `irsim.theme_load("cobalt.yaml")` or `irsim.make(..., theme_load="cobalt.yaml")`, then select it with `theme: cobalt`. Explicit scene settings override the theme's `colors` and `styles`.
   - `show_title`: Whether to show the plot title. Default is `True`.
   - `title`: Custom title for the plot. If not specified, shows simulation time and status.
-  - `no_axis`: Whether to show the axis. Default is `False`.
+  - `no_axis` hides the axes when `True`. The default is `False`.
   - `tight`: Whether to use tight layout. Default is `True`.
   - `viewpoint`: Controls the center of the camera/viewport. Default is `null`.
     - `null`: Use the initial world bounds (no automatic panning).
@@ -769,11 +770,10 @@ This section outlines the configuration parameters available for the `world` sec
 
 ```yaml
 world:
-  name: "world"                       # Name of the world
   height: 10                          # Height of the world
   width: 10                           # Width of the world
   step_time: 0.1                      # Time interval between steps (10 Hz)
-  sample_time: 0.1                    # Time interval for rendering and data extraction (10 Hz)
+  sample_time: 0.1                    # Time between rendered or recorded frames (10 Hz)
   offset: [0, 0]                      # Positional offset of the world on the x and y axes
   step_mode: 'internal'               # State advancement mode ('internal' or 'external')
   control_mode: 'keyboard'            # Control mode ('auto' or 'keyboard')
@@ -820,10 +820,10 @@ All `robot` and `obstacle` entities in the simulation are configured as objects 
 | `role`           | `str`                                            | inferred from top-level key | Role of the object in the simulation (`"robot"` under `robot`, `"obstacle"` under `obstacle`).                    |
 | `color`          | `str`                                            | inferred from role and kinematics | Visualization color of the object in the simulation. Robots default to green (`#009E73`, or `#117733` for `acker`); obstacles default to black, or orange (`#E69F00`) for a pushable body without kinematics (see [`mass`](#p-o-mass)). `'cycle'` gives each object of a group the next color of the palette cycle. All defaults are parameters of `irsim.config.palette_param`. |
 | `static`         | `bool`                                           | derived          | `False` when kinematics are present; otherwise `True` unless a finite [`mass`](#p-o-mass) makes the object pushable. Set `true` to freeze any object. |
-| `mass`           | `float`                                          | `1.0` with kinematics, `inf` without | Mass in kg for the `contact` collision mode; with `friction` it sets the ground friction force that decides what a robot can push, `inf` never moves. A finite mass on an object without kinematics makes it a pushable body. |
-| `friction`       | `float`                                          | `0.5`            | Ground friction coefficient for the `contact` collision mode: slows a released body to a stop and, with `mass`, decides whether a robot can push it and whether it slides along a wall. |
-| `inertia`        | `float`                                          | from shape and mass | Moment of inertia about the center of mass in kg·m² for the `contact` collision mode, from the shape and mass unless set; an off-center push turns a pushable body through it. |
-| `restitution`    | `float`                                          | `0`              | Bounciness of the material for the `contact` collision mode, `0` (no bounce) to `1` (elastic); only passive bodies bounce. |
+| `mass`           | `float` | `1.0` with kinematics, `inf` without | Mass in kg. Together with friction, it determines how much a robot can push in `contact` mode. Give a passive object a finite mass to make it pushable. |
+| `friction`       | `float` | World setting (`0.5`) | In `contact` mode, controls traction, braking and sliding along a wall. |
+| `inertia`        | `float` | From shape and mass | Moment of inertia about the centroid (kg·m²). Higher values resist rotation from off-center pushes. |
+| `restitution`    | `float` | World setting (`0`) | Bounce in `contact` mode, from `0` (inelastic) to `1` (elastic). Only passive bodies bounce. |
 | `vel_min`        | `list` of `float`                                | `[-1] * action_dim` | Minimum velocity limits for each control dimension. Length matches the kinematics action dimension.                 |
 | `vel_max`        | `list` of `float`                                | `[1] * action_dim`  | Maximum velocity limits for each control dimension. Length matches the kinematics action dimension.                 |
 | `acce`           | `list` of `float`                                | `[inf] * action_dim` | Acceleration limits. Length matches the kinematics action dimension.                                               |
@@ -834,7 +834,7 @@ All `robot` and `obstacle` entities in the simulation are configured as objects 
 | `description`    | `str`                                            | `None`           | Image description or label for the object.                                                                         |
 | `group`          | `int`                                            | `0`              | Group identifier for organizational purposes, allowing objects to be grouped.                                      |
 | `group_name`     | `str`                                            | `None`           | Group name used for organization, allowing objects to be managed by group name.                                      |
-| `unobstructed`   | `bool`                                           | `False`          | Indicates if the object ignores collisions.                                                                        |
+| `unobstructed`   | `bool`                                           | `False`          | Other objects ignore it in collision checks.                                                                        |
 | `plot`           | `dict`                                           | `{}`             | Plotting options for object visualization.                                                                         |
 | `state_dim`      | `int`                                            | `None`           | Dimension of the state vector.                                                                                     |
 | `vel_dim`        | `int`                                            | `None`           | Dimension of the velocity vector.                                                                                  |
@@ -870,7 +870,7 @@ All `robot` and `obstacle` entities in the simulation are configured as objects 
   ```
 
 (p-o-distribution)=
-**`distribution`** (`dict`, default: `{name: manual}`) ([source](https://ir-sim.readthedocs.io/en/dev/irsim.world.html#irsim.world.object_factory.ObjectFactory.generate_state_list))
+**`distribution`** (`dict`, default: `{name: manual}`) (see {py:meth}`~irsim.world.object_factory.ObjectFactory.generate_state_list`)
 : Defines how multiple objects are spatially distributed when `number` is greater than `1`. 
 
   **Options:**
@@ -919,7 +919,9 @@ All `robot` and `obstacle` entities in the simulation are configured as objects 
   **Format by Kinematics:**
   - For `'diff'`: `[v, omega]`, where `v` is linear velocity and `omega` is angular velocity.
   - For `'omni'`: `[forward, lateral]`, body-frame velocities (forward and lateral relative to heading).
-  - For `'acker'`: Typically `[v, phi]`, where `v` is linear velocity and `phi` is steering angle.
+  - For `'omni_angular'`: `[forward, lateral, yaw_rate]` in the body frame.
+  - For `'acker'`: linear speed and either steering angle (`steer`) or steering rate (`angular`).
+  - For a passive body: `[vx, vy, yaw_rate]` in the world frame.
 
   ```yaml
   # Example usage
@@ -1026,12 +1028,12 @@ All `robot` and `obstacle` entities in the simulation are configured as objects 
 (object-kinematics)=
 ::::{dropdown} **object kinematics**
 
-```{card} Kinematics Models
+````{card} Kinematics Models
 :class-card: sd-bg-light sd-rounded-3
 - **`diff`**: Differential drive, controlled by linear speed and angular velocity (`[v, omega]`)
 - **`omni`**: Omnidirectional, controlled by body-frame forward and lateral speed (`[forward, lateral]`)
 - **`omni_angular`**: Omnidirectional with angular control, controlled by body-frame speeds and yaw rate (`[forward, lateral, yaw_rate]`)
-- **`acker`**: Ackermann steering, controlled by linear speed and steering angle (`[v, phi]`)
+- **`acker`**: Ackermann steering with linear speed and either steering angle (`steer`) or steering rate (`angular`)
 
 Velocity commands are expressed in the robot's own frame, while `[vx, vy]` describes the rigid-body motion in the world frame. A holonomic planner such as RVO, SFM or ORCA plans in the world frame, so its velocity is converted at that boundary. An external controller that plans in the world frame converts the same way:
 
@@ -1040,7 +1042,7 @@ env.step(env.robot.vel_world2body(world_vel))
 ```
 
 `omni` rotates `[vx, vy]` into `[forward, lateral]`, and `diff` maps it to `[linear, angular]` using the robot's angular limit and the world step time. `acker` and `omni_angular` are commanded directly, and a world-frame translation does not determine their command, so the conversion raises for them.
-```
+````
 
 (p-o-kinematics)=
 **`kinematics`** (`dict`, default: `None`)
@@ -1078,8 +1080,8 @@ env.step(env.robot.vel_world2body(world_vel))
     - `noise` (bool): whether to add noise to the velocity commands. Default is `False`.
     - `alpha` (list): noise parameters for velocity commands. Default is `[0.03, 0, 0, 0.03]`.  
     - `mode` (str): steering mode, either `steer` or `angular`. Default is `steer`.
-      - `steer`: the object is controlled by linear and steer angle.
-      - `angular`: the object is controlled by linear and angular velocity. 
+      - `steer` accepts linear speed and steering angle (rad).
+      - `angular` accepts linear speed and the rate of change of the steering angle (rad/s).
 
     ```yaml
     # Example usage
@@ -1087,7 +1089,7 @@ env.step(env.robot.vel_world2body(world_vel))
     ```
   
 
-  - `tau` (`float`, every model, default: the world's `drive_tau`, `0`): drive lag in seconds, used by `collision_mode: 'contact'` only. The robot's velocity then follows its command as a first-order response, as the PD-driven wheels of a base do in Isaac Sim, so a step in the command takes about `3 tau` to complete and a robot cannot reverse within a step; `0` tracks the command instantly, which matches Isaac's stiff default drives at this step size, and `0.2` models a small base with a soft velocity loop. A stalled robot keeps pushing at its full command while its body velocity reads zero. The other collision modes always track commands instantly.
+  - `tau` (seconds) sets the drive response time in `contact` mode. It defaults to the world's `drive_tau` (0). For positive `tau`, the drive closes a fraction `min(1, step_time / tau)` of the gap to the command each step. For example, `tau: 0.2` and `step_time: 0.1` halve the gap each step before traction limits apply. Zero disables lag. A stalled drive can still push while the body is stationary. Other collision modes ignore `tau`.
 
     ```yaml
     # Example usage
@@ -1097,32 +1099,32 @@ env.step(env.robot.vel_world2body(world_vel))
   Any other key under `kinematics` is passed to the handler's constructor. This is how a model registered with `@register_kinematics` receives its own parameters, e.g. `kinematics: {name: 'slip', ratio: 0.5}`.
 
 (p-o-vel-min)=
-**`vel_min`** (`list` of `float`, default: `[-1, -1]`) and **`vel_max`** (`list` of `float`, default: `[1, 1]`)
-: Set the minimum and maximum velocity limits for each control dimension (e.g., linear and angular velocities). These constraints ensure the object's motion stays within feasible and safe bounds. For `diff` and `acker` the second entry is an angular or steering limit; reactive behaviors (`rvo`, `sfm`, `orca`) head for the goal at the first, translational, limit.
+**`vel_min`** and **`vel_max`** (lists of floats, defaults: `[-1] * action_dim` and `[1] * action_dim`)
+: Set lower and upper limits in [command order](#p-o-velocity). For `diff`, the second limit applies to yaw rate. For `acker`, it applies to steering angle or steering rate, depending on `mode`. Reactive behaviors (`rvo`, `sfm`, `orca`) use the translational limits to set the speed towards the goal.
 
 (p-o-acce)=
-**`acce`** (`list` of `float`, default: `[inf, inf]`)
-: Defines acceleration limits as the maximum change in velocity per time step for each control dimension. This parameter simulates the physical limitations of the object's motion capabilities.
+**`acce`** (list of floats, default: `[inf] * action_dim`)
+: Limits how fast each command component can change. The maximum change per step is `acce * step_time` for each component. For example, with `acce: [0.5, 0.1]` and `step_time: 0.1`, a differential-drive robot can change its linear speed by 0.05 m/s and its yaw rate by 0.01 rad/s per step.
 
 (p-o-angle-range)=
 **`angle_range`** (`list` of `float`, default: `[-pi, pi]`)
-: Specifies the allowed range of orientation angles `[min, max]` in radians. The object's orientation angle `theta` is wrapped within this range to maintain consistency.
+: Specifies the allowed range of orientation angles `[min, max]` in radians. The object's orientation angle `theta` is wrapped within this range to maintain consistency. The range must span exactly `2*pi`, and YAML has no `pi` constant, so write the numbers out, e.g. `[0, 6.283185307179586]` for `[0, 2*pi]`.
 
 (p-o-goal-threshold)=
 **`goal_threshold`** (`float`, default: `0.1`)
-: Determines the proximity threshold to the goal at which the object is considered to have arrived. Once within this distance, arrival behaviors or state changes may be triggered.
+: The object arrives when the error defined by [`arrive_mode`](#p-o-arrive-mode) falls below this threshold. The default checks for a distance under 0.1 m.
 
   ```yaml
   # Example usage
   vel_min: [-1, -1]
   vel_max: [1, 1]
   acce: [0.5, 0.1]
-  angle_range: [-pi, pi]
+  angle_range: [-3.141592653589793, 3.141592653589793]   # [-pi, pi]
   goal_threshold: 0.1
   ```
 
   ````{warning}
-    When using the `acker` kinematics model, ensure that the `wheelbase` parameter is set in the `shape` configuration; a `wheelbase` under `kinematics` overrides it.
+    When using the `acker` kinematics model, ensure that the `wheelbase` parameter is set in the `shape` configuration; a `wheelbase` under `kinematics` overrides it, and the steering model falls back to `1.0` when neither is set.
   ````
 ::::
 
@@ -1149,7 +1151,7 @@ env.step(env.robot.vel_world2body(world_vel))
     - **`center`** (`list`): Body-frame `[x, y]` offset of the circle center. It rotates with the object's heading. Default is `[0, 0]`. For an Ackermann circle, the effective center is additionally shifted forward by `wheelbase / 2`.
     - **`random_shape`** (`bool`): Whether to generate a random radius. Default is `False`.
     - **`radius_range`** (`list`): Range `[min_radius, max_radius]` for random radius generation if `random_shape` is `True`. Default is `[0.1, 1.0]`.
-    - **`wheelbase`** (`float`): Wheelbase of the Ackermann steering vehicle. Required when using `'acker'` kinematics. Default is `None`.
+    - **`wheelbase`** (`float`): Wheelbase of the Ackermann steering vehicle. Set it when using `'acker'` kinematics; if it is left out, the steering model falls back to `1.0` and the shape stays centered on the object. Default is `None`.
 
     ```yaml
     # Example usage
@@ -1159,7 +1161,7 @@ env.step(env.robot.vel_world2body(world_vel))
   - **`'rectangle'`**: Represents a rectangular shape.
     - **`length`** (`float`): Length of the rectangle along the x-axis. Default is `1.0`.
     - **`width`** (`float`): Width of the rectangle along the y-axis. Default is `1.0`.
-    - **`wheelbase`** (`float`): Wheelbase of the Ackermann steering vehicle. Required when using `'acker'` kinematics. Default is `None`.
+    - **`wheelbase`** (`float`): Wheelbase of the Ackermann steering vehicle. Set it when using `'acker'` kinematics; if it is left out, the steering model falls back to `1.0` and the shape stays centered on the object. Default is `None`.
 
     ```yaml
     # Example usage
@@ -1332,7 +1334,7 @@ env.step(env.robot.vel_world2body(world_vel))
 
 (p-o-mass)=
 **`mass`** (`float`, default: `1.0` with kinematics, `inf` without)
-: Mass in kilograms, used by the [`contact`](#p-w-collision-mode) collision mode. With [`friction`](#p-o-friction) it gives the object's ground friction force `friction * mass * gravity`: a robot pushes a body while its own value is at least that of the body and everything it pushes ahead, so with equal materials it pushes up to its own mass in boxes and stalls against more, and two passive bodies that collide share the overlap in inverse proportion to their masses, as in an inelastic collision. An object with `inf` mass never moves. Objects without kinematics are immovable by default; giving one a finite mass turns it into a pushable body that does not move on its own. A list gives each object of a `number` group its own mass. Such a body is drawn in orange (`#E69F00`, colour-blind safe and distinct from black in grayscale print) unless `color` is set; objects with kinematics keep their usual color. Static objects ignore their mass. In other collision modes the value is unused, but an obstacle given a mass is still stepped and redrawn as a pushable body.
+: Mass in kilograms. Give an obstacle without kinematics a finite `mass` to make it pushable in [contact mode](#p-w-collision-mode). Static objects and the grid map stay fixed. A finite mass also changes a passive obstacle’s default color to orange (`#E69F00`) outside contact mode. For a group, `mass`, `friction`, `inertia` and `restitution` each accept one value or a list in object order.
 
   ```yaml
   # Example usage
@@ -1346,7 +1348,7 @@ env.step(env.robot.vel_world2body(world_vel))
 
 (p-o-friction)=
 **`friction`** (`float`, default: the world's `friction`, `0.5`)
-: Coulomb friction coefficient with the ground, used by the [`contact`](#p-w-collision-mode) collision mode; the default is the material value physics engines such as PhysX use. A released body decelerates by `friction * gravity`, 9.81 m/s² by default, until it stops, about 5 cm from 1 m/s, and `0` lets it slide forever. With [`mass`](#p-o-mass) it decides whether a robot can push a body, and for a robot it also caps how fast the wheels can change its speed, `friction * gravity` per second, so a robot with `0` cannot move. A body pressed against a wall slides along it only when the push leaves the friction cone of the two surfaces (their mean coefficient); a robot always slides. A list gives each object of a `number` group its own coefficient.
+: Ground friction coefficient in [contact mode](#p-w-collision-mode). A released body slows by `friction * gravity` (4.905 m/s² by default). The same limit applies to drive acceleration and braking. At zero friction a passive body coasts and a robot has no traction. With [`mass`](#p-o-mass), friction also sets the [load a robot can push](../usage/configure_robots_obstacles.md#physical-properties-and-contact-mode).
 
   ```yaml
   # Example usage
@@ -1359,7 +1361,7 @@ env.step(env.robot.vel_world2body(world_vel))
 
 (p-o-inertia)=
 **`inertia`** (`float`, default: from the shape and mass)
-: Moment of inertia about the object's center of mass, the centroid of its shape, in kg·m², used by the [`contact`](#p-w-collision-mode) collision mode to turn a pushable body when a push misses its center: the contact point and normal give a torque that this value resists, as in a physics engine. Unless set it is computed from the shape and [`mass`](#p-o-mass): `m r² / 2` for a circle, `m (l² + w²) / 12` for a rectangle, and the exact polar moment of the area for a polygon; other shapes use a disc of the bounding radius. A robot keeps its heading while it pushes; stopped by a wall or a load it cannot move, an off-center contact deflects it. A spinning body slows under [`friction`](#p-o-friction) like a sliding one. A list gives each object of a `number` group its own value.
+: Moment of inertia about the centroid in kg·m². Higher values reduce rotation from off-center pushes. The default is `mass * radius² / 2` for a disc and `mass * (length² + width²) / 12` for a rectangle. Polygons use the polar moment about their centroid. Other shapes use a disc with the bounding radius.
 
   ```yaml
   # Example usage
@@ -1372,7 +1374,7 @@ env.step(env.robot.vel_world2body(world_vel))
 
 (p-o-restitution)=
 **`restitution`** (`float`, default: the world's `restitution`, `0`)
-: Bounciness of the object's material, used by the [`contact`](#p-w-collision-mode) collision mode: `0` is a perfectly inelastic contact, the default material of physics engines such as Isaac Lab, and `1` an elastic one. Two bodies that collide separate at the mean of their two values times their approach speed, on top of being pushed apart. Only passive bodies bounce, since a robot's drive re-asserts its velocity every step, and only off a contact that could move them, so a box a robot cannot push is not hammered forward. A list gives each object of a `number` group its own value.
+: Bounce coefficient from `0` (inelastic) to `1` (elastic). In [contact mode](#p-w-collision-mode), the solver uses the mean of the two materials' coefficients. Only movable passive bodies bounce. A mean coefficient of `0.5` gives a relative separation speed of half the approach speed.
 
   ```yaml
   # Example usage
@@ -1413,8 +1415,9 @@ env.step(env.robot.vel_world2body(world_vel))
     - `has_velocity` (bool/`False`): Whether measures the lidar point velocity.
 
     Visualization options go under the sensor's **`plot:`** sub-dict (flat top-level keys are still accepted for backward compatibility):
-    - `alpha` (float/`0.3`): Transparency for plotting.
+    - `alpha` sets beam opacity. It defaults to the theme's `styles.lidar_alpha` or `0.3`.
     - `color` (str/`"#CC3311"`): Color of the sensor.
+    - `hit_color` sets the marker color for valid 2D returns. It defaults to the theme's `lidar_hit`. Set it to `null` to show only the beams.
 
     **Example:**
     ```yaml
@@ -1501,7 +1504,7 @@ env.step(env.robot.vel_world2body(world_vel))
 ```{card} Overview
 :class-card: sd-bg-light sd-rounded-3
 - **`arrive_mode`**: Goal detection (`position`, `state`)
-- **`unobstructed`**: Ignore collisions (`True`/`False`)
+- **`unobstructed`** controls whether this object blocks others (`True`/`False`).
 ```
 
 (p-o-arrive-mode)=
@@ -1510,7 +1513,7 @@ env.step(env.robot.vel_world2body(world_vel))
 
   **Options:**
   - `'position'`: Arrival is based solely on proximity to the goal position (`[x, y]`).
-  - `'state'`: Considers both position and orientation in the arrival check (`[x, y, theta]`). The heading difference is wrapped to `[-pi, pi]`, and a goal given without `theta` is checked by position only.
+  - `'state'` compares `sqrt(dx² + dy² + dtheta²)` with `goal_threshold`. The heading error is wrapped to `[-pi, pi]` radians. A goal without `theta` uses position only.
 
   **Example:**
   ```yaml
@@ -1519,7 +1522,7 @@ env.step(env.robot.vel_world2body(world_vel))
 
 (p-o-unobstructed)=
 **`unobstructed`** (`bool`, default: `False`)
-: When set to `True`, this object is treated as having an unobstructed path, ignoring collisions with other objects and obstacles. This can be useful for testing or for objects that must not be impeded.
+: When `True`, other objects skip this object in collision checks and LiDAR scans. It can still detect collisions with blocking objects. The contact solver skips pairs containing this object.
 
   **Example:**
   ```yaml
@@ -1575,15 +1578,17 @@ env.step(env.robot.vel_world2body(world_vel))
   - `obj_linestyle` (str/`'-'`): Line style for object outline (e.g., '-', '--', ':', '-.').
   - `obj_zorder` (int): Z-order (drawing layer) for object elements. Default is 3 for robot patches, 1 for obstacle patches, and 2 for description images.
   - `obj_color` (str): Color of the object. Default is the object's color property.
+  - `obj_edge_color` sets the outline color of a filled shape. Objects with the default fill use the theme's `robot_edge` or `obstacle_edge` when available.
   - `obj_alpha` (float/`1.0`): Transparency of the object (0.0 to 1.0).
   - `obj_linewidth` (float/`1.0`): Width of the object outline in Matplotlib points.
+  - `outline_style` controls the edges of objects and their goals. Use `classic` for sharp edges (default) or `ink` for a soft wash. The effect is independent of trajectory visibility.
 
   **Goal Visualization:**
   - `show_goal` (bool/`False`): Whether to show the goal position.
-    - `goal_color` (str): Color of the goal marker. Default is the object's color.
+    - `goal_color` sets the goal marker color. Robots use the theme's `goal` color when available. An explicit object `color`, including `cycle`, also colors its goal unless you set `goal_color`.
     - `goal_alpha` (float/`0.5`): Transparency of the goal marker (0.0 to 1.0).
     - `goal_zorder` (int/`1`): Z-order of the goal marker.
-  - `show_goal_text` (bool/`False`): Whether to show the goal text.
+  - `show_goal_text` (bool, default `False`) displays the goal label when both `show_goal` and `show_text` are enabled.
 
   **Text Label Visualization:**
   - `show_text` (bool/`False`): Whether to show text information. By default, the object's abbreviation (e.g., `r0`, `o1`) is displayed. Custom text can be set at runtime via `object.set_text("custom label")`. Pass `None` to reset to the default abbreviation.
@@ -1596,7 +1601,8 @@ env.step(env.robot.vel_world2body(world_vel))
   Similarly, goal text can be customized via `object.set_goal_text("custom goal label")`.
 
   **Velocity Arrow Visualization:**
-  - `show_arrow` (bool/`False`): Whether to show the velocity arrow.
+  - `show_arrow` (bool) controls the direction arrow. It defaults to `True` for non-static objects with `diff`, `omni_angular` or `acker` kinematics and `False` for `omni`, static and passive objects.
+    - `arrow_style` overrides the theme's arrow shape. The default `classic` arrow uses `arrow_length` and `arrow_width`. The `modern` arrow scales with the circle radius or the distance from its anchor to the nearest polygon edge.
     - `arrow_color` (str/`"#F0E442"`): Color of the arrow.
     - `arrow_length` (float/`0.4`): Length of the arrow.
     - `arrow_width` (float/`0.6`): Width of the arrow.
@@ -1605,19 +1611,19 @@ env.step(env.robot.vel_world2body(world_vel))
 
   **Trajectory Path Visualization:**
   - `show_trajectory` (bool/`False`): Whether to show the trajectory line.
-    - `traj_color` (str): Color of the trajectory. Default is the object's color.
-    - `traj_style` (str): Line style of the trajectory (e.g., '-', '--', ':', '-.'). Default is "-".
+    - `traj_color` sets the trajectory color. It follows the object's color unless the theme supplies `colors.trajectory` for objects with the default fill.
+    - `traj_style` sets the line style (`-`, `--`, `:` or `-.`). The default is `-`. Set it to `ink` for a fine line with a wash that tapers and fades over the most recent 30 steps or fewer. `traj_width` controls the width of the wash.
     - `traj_width` (float/object width): Width of the trajectory line. Default is the object's width.
     - `traj_alpha` (float/`0.5`): Transparency of the trajectory (0.0 to 1.0).
     - `traj_zorder` (int/`0`): Z-order for trajectory elements.
-    - `keep_traj_length` (int/`0`): Number of steps to keep from the end of trajectory. Default is 0 (keep all steps).
+    - `keep_traj_length` sets how many recent trajectory points to display. Use a nonnegative integer. The default is `0` (full path) or `15` with the `inkwash` theme.
 
   **Object Trail Visualization:**
   - `show_trail` (bool/`False`): Whether to show object trails.
     - `trail_freq` (int/`2`): Frequency of trail display (every N steps).
     - `trail_type` (str): Type of trail shape. Default is the object's shape.
     - `trail_edgecolor` (str): Edge color of the trail. Default is the object's color.
-    - `trail_linewidth` (float/`0.8`): Width of the trail outline.
+    - `trail_linewidth` (float, optional) sets the trail outline width in points. If omitted, Matplotlib uses its default line width for the shape.
     - `trail_alpha` (float/`0.7`): Transparency of the trail (0.0 to 1.0).
     - `trail_fill` (bool/`False`): Whether to fill the trail shape.
     - `trail_color` (str): Fill color of the trail. Default is the object's color.
