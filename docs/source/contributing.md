@@ -77,7 +77,7 @@ pytest
 
 Please add tests for any new functionality or bug fix.
 
-When extending `spec_from_env`, read the resolved IR-SIM objects and handlers. Keep the original sensor indices and use the last waypoint's width (up to three coordinates) for each goal queue.
+When extending `spec_from_env`, read the resolved IR-SIM objects and handlers. Keep the original sensor indices and use the last waypoint's width (up to three coordinates) for each goal queue. For `BatchEnv` initialization, test both direct scene dictionaries and `env.to_gpu()`. Check that repeating scenes preserves the current and initial waypoint queues.
 
 ---
 

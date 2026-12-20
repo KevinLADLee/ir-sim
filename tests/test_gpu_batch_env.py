@@ -603,6 +603,57 @@ robot:
     assert spec["init_goals"][0].tolist() == route
 
 
+@pytest.mark.parametrize("device", _devices())
+def test_batch_repeats_scenes_with_different_waypoint_counts(tmp_path, device):
+    env = _make(
+        tmp_path,
+        """
+robot:
+  - kinematics: {name: omni}
+    behavior: {name: dash, loop: true}
+    goal: [4, 1, 0]
+    sensors:
+      - {name: lidar2d, number: 8}
+      - {name: lidar2d, number: 8}
+""",
+    )
+    short = spec_from_env(env)
+    route = [[5, 1, 0], [6, 2, 0], [7, 3, 0]]
+    env.robot.set_goal(route, init=True)
+    env.robot.set_goal(route[1:])
+    long = spec_from_env(env)
+    batch = BatchEnv([short, long], num_envs=4, device=device, dtype=torch.float64)
+
+    assert batch.n_goals[:, 0].tolist() == [1, 2, 1, 2]
+    assert batch.n_init_goals[:, 0].tolist() == [1, 3, 1, 3]
+    assert batch.goals[:, 0, 0, 0].tolist() == [4, 6, 4, 6]
+    assert batch.goals[0, 0, 2].tolist() == [0, 0, 0]
+    assert batch.init_goals[3, 0].tolist() == route
+    assert short["goals"].shape == (1, 2, 3)
+    (scans,) = batch.sensor_groups
+    assert scans["obj"].tolist() == [0, 0]
+    assert scans["pos"] == [0, 1]
+    assert scans["ranges"].shape == (4, 2, 8)
+
+
+@pytest.mark.parametrize("field", ["rvo", "sfm", "target_roles"])
+def test_batch_rejects_incomplete_behavior_arrays(tmp_path, field):
+    spec = spec_from_env(_make(tmp_path, MIXED))
+    spec[field] = spec[field][:-1]
+    with pytest.raises(IndexError):
+        BatchEnv(spec, device="cpu")
+
+
+def test_sensor_layout_must_match_across_scenes(tmp_path):
+    env = _make(tmp_path, MIXED)
+    first, second = spec_from_env(env), spec_from_env(env)
+    with pytest.raises(ValueError, match="must be a multiple"):
+        BatchEnv([first, second], num_envs=3, device="cpu")
+    second["sensors"][0]["offset"] = np.array([0.2, 0, 0.2])
+    with pytest.raises(ValueError, match="differs from scene 0 in its sensors"):
+        BatchEnv([first, second], device="cpu")
+
+
 def test_scenes_with_different_objects_are_refused(tmp_path):
     a = _make(tmp_path, MIXED, name="a.yaml")
     b = _make(tmp_path, CROWD, name="b.yaml")

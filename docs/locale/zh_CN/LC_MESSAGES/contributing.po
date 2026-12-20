@@ -178,8 +178,8 @@ msgid "Please add tests for any new functionality or bug fix."
 msgstr "请为任何新功能或错误修复添加测试。"
 
 #: ../../source/contributing.md
-msgid "When extending `spec_from_env`, read the resolved IR-SIM objects and handlers. Keep the original sensor indices and use the last waypoint's width (up to three coordinates) for each goal queue."
-msgstr "扩展 `spec_from_env` 时，读取 IR-SIM 已解析的对象和处理器配置。保留传感器在原列表中的索引。每个目标队列的维度取最后一个航点的坐标数，最多三维。"
+msgid "When extending `spec_from_env`, read the resolved IR-SIM objects and handlers. Keep the original sensor indices and use the last waypoint's width (up to three coordinates) for each goal queue. For `BatchEnv` initialization, test both direct scene dictionaries and `env.to_gpu()`. Check that repeating scenes preserves the current and initial waypoint queues."
+msgstr "扩展 `spec_from_env` 时，读取 IR-SIM 已解析的对象和处理器配置。保留传感器在原列表中的索引。每个目标队列的维度取最后一个航点的坐标数，最多三维。修改 `BatchEnv` 初始化逻辑时，分别测试直接传入场景字典和调用 `env.to_gpu()` 两种方式。检查重复场景是否保留当前目标队列和初始目标队列。"
 
 #: ../../source/contributing.md:82
 msgid "Pull Requests"

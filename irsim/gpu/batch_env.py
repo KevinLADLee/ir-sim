@@ -83,6 +83,7 @@ import torch
 from irsim.gpu.contact import PASSIVE, BatchContact, contact_spec
 from irsim.gpu.rvo import MODES as RVO_MODES
 from irsim.gpu.rvo import ROLES as RVO_ROLES
+from irsim.gpu.rvo import STEP as RVO_STEP
 from irsim.gpu.rvo import rvo_velocity, velocity_xy
 from irsim.gpu.sfm import PARAMS as SFM_PARAMS
 from irsim.gpu.sfm import read_params as read_sfm_params
@@ -448,6 +449,11 @@ def _read_sensors(s, i, sensors):
         )
 
 
+def _normalized_sensor(sensor):
+    """Compare mounts at the same precision when matching scenes and grouping scans."""
+    return {**sensor, "offset": tuple(np.round(sensor["offset"], 12))}
+
+
 _SAME = (
     "robot", "static", "unobstructed", "kin", "state_dim", "vel_min", "vel_max", "acce", "wheelbase",
     "acker_angular", "goal_threshold", "arrive_state", "dash", "angle_tolerance", "circle", "closed",
@@ -496,11 +502,9 @@ def _check_same_structure(specs):
                 raise ValueError(
                     f"BatchEnv: scene {k} differs from scene 0 in the shape of object {i}"
                 )
-        sen = [{**d, "offset": tuple(np.round(d["offset"], 12))} for d in sp["sensors"]]
-        ref = [
-            {**d, "offset": tuple(np.round(d["offset"], 12))} for d in first["sensors"]
-        ]
-        if sen != ref:
+        if [_normalized_sensor(d) for d in sp["sensors"]] != [
+            _normalized_sensor(d) for d in first["sensors"]
+        ]:
             raise ValueError(f"BatchEnv: scene {k} differs from scene 0 in its sensors")
 
 
@@ -635,15 +639,14 @@ class BatchEnv:
         _check_same_structure(specs)
         slots = max(sp["goals"].shape[1] for sp in specs)
 
-        def pw(key):
+        def per_world(key):
             """Per-world array ``(B, ...)``: scene ``b % n_scene`` in world ``b``."""
             parts = []
             for sp in specs:
                 a = np.asarray(sp[key])
                 if key in ("goals", "init_goals") and a.shape[1] < slots:
-                    a = np.concatenate(
-                        (a, np.zeros((a.shape[0], slots - a.shape[1], 3))), axis=1
-                    )
+                    padding = np.zeros((a.shape[0], slots - a.shape[1], 3))
+                    a = np.concatenate((a, padding), axis=1)
                 parts.append(a)
             a = np.stack(parts)
             return np.tile(a, (num_envs // n_scene,) + (1,) * (a.ndim - 1))
@@ -661,179 +664,132 @@ class BatchEnv:
         #: behind them), for a task that decides arrival and collision itself; the flags then keep their values
         self.status = True
         self.generator = torch.Generator(device=self.device).manual_seed(seed)
-        B, n_obj, dev = self.B, self.n_obj, self.device
 
-        def t(a):
-            return torch.as_tensor(np.asarray(a, dtype=float), dtype=dtype, device=dev)
+        self._init_cpu_behaviors(spec, cpu_envs)
+        self._init_motion(spec, per_world)
+        self._init_goals(spec, per_world)
+        line_owners = self._init_geometry(specs, per_world)
+        self._init_behaviors(spec, line_owners)
+        self._init_sensors(spec["sensors"])
 
-        tb = lambda a: torch.as_tensor(np.asarray(a, dtype=bool), device=dev)  # noqa: E731
-        tl = lambda a: torch.as_tensor(np.asarray(a, dtype=np.int64), device=dev)  # noqa: E731
-        self._t = t
+        #: contact solver and contact readings (``collision_mode: contact``), else ``None``
+        self.contact = BatchContact(self, specs) if self.mode == "contact" else None
+        #: velocity each drive is at (contact mode); it differs from ``velocity`` while a contact holds a body back
+        self.drive_velocity = (
+            self.contact.drive_velocity0() if self.contact is not None else None
+        )
+        self._refresh_geometry(static=True)
+        self._sensor_step()
 
-        # ---- per-object constants (n_obj, ...)
-        self.is_robot, self.static, self.unobstructed = (
-            tb(spec["robot"]),
-            tb(spec["static"]),
-            tb(spec["unobstructed"]),
+    def _t(self, a):
+        return torch.as_tensor(
+            np.asarray(a, dtype=float), dtype=self.dtype, device=self.device
         )
-        self.kin, self.state_dim = tl(spec["kin"]), tl(spec["state_dim"])
-        self._any_pushed = bool((self.kin == PASSIVE).any())
-        self.vel_min, self.vel_max, self.acce = (
-            t(spec["vel_min"]),
-            t(spec["vel_max"]),
-            t(spec["acce"]),
-        )
-        self.wheelbase, self.acker_angular = (
-            t(spec["wheelbase"]),
-            tb(spec["acker_angular"]),
-        )
-        self._n_goals0 = tl(pw("n_goals"))
-        self._goal_dim0 = tl(pw("goal_dim"))
-        self.n_goals, self.goal_dim = self._n_goals0.clone(), self._goal_dim0.clone()
-        self.wander, self.loop = tb(spec["wander"]), tb(spec["loop"])
-        self.range_low, self.range_high = t(spec["rl"]), t(spec["rh"])
-        self.init_goals, self.n_init_goals = (
-            t(pw("init_goals")),
-            tl(pw("n_init_goals")),
-        )
-        self.init_goal_dim, self.init_state = (
-            tl(pw("init_goal_dim")),
-            t(pw("init_state")),
-        )
-        self.kin_noise, self.alpha = tb(spec["kin_noise"]), t(spec["alpha"])
-        # reactive behaviours (irsim.gpu.rvo, irsim.gpu.sfm): the objects that run them and what each one reads
-        self.obj_radius, self.centroid_local = t(pw("obj_radius")), t(pw("centroid"))
-        is_robot = np.asarray(spec["robot"], bool)
-        is_line = np.asarray(spec["linestring"], bool)
 
-        def reads(roles, own, among=None):
-            """``(len(own), n_obj)``: the objects each of ``own`` reads - the ones ``roles`` (0 all, 1 robot,
-            2 obstacle) selects ``among`` the given ones (default: all), never itself."""
-            roles = np.asarray(roles)[:, None]
-            sel = (
-                (roles == 0)
-                | ((roles == 1) & is_robot[None])
-                | ((roles == 2) & ~is_robot[None])
-            )
-            if among is not None:
-                sel &= among[None]
-            return sel & (np.arange(n_obj)[None] != np.asarray(own)[:, None])
+    def _bool(self, a):
+        return torch.as_tensor(np.asarray(a, dtype=bool), device=self.device)
 
-        rvo = np.asarray(spec["rvo"], bool)
-        self.rvo_obj = tl(np.flatnonzero(rvo))
-        par = np.asarray(spec["rvo_params"])[rvo]
-        self.rvo_vxmax, self.rvo_vymax, self.rvo_acce = (
-            t(par[:, 0]),
-            t(par[:, 1]),
-            t(par[:, 2]),
-        )
-        self.rvo_factor, self.rvo_threshold = t(par[:, 3]), t(par[:, 4])
-        self.rvo_mode = tl(np.asarray(spec["rvo_mode"])[rvo])
-        self.rvo_n_max = (
-            int(np.ceil(2 * par[:, 2].max() / 0.05)) + 1 if rvo.any() else 1
-        )
-        rvo_reads = reads(np.asarray(spec["target_roles"])[rvo], np.flatnonzero(rvo))
-        self.rvo_disc_mask = tb(rvo_reads & ~is_line[None])
-        sfm = np.asarray(spec["sfm"], bool)
-        self.sfm_obj = tl(np.flatnonzero(sfm))
-        self.sfm_par = t(np.asarray(spec["sfm_params"])[sfm])
-        sfm_reads = reads(np.asarray(spec["target_roles"])[sfm], np.flatnonzero(sfm))
-        self.sfm_disc_mask = tb(sfm_reads & ~is_line[None])
-        # behaviours without a tensor version: computed by the CPU environment of each world (see _cpu_sync)
-        on_cpu = np.asarray(spec["cpu_beh"], bool)
+    def _long(self, a):
+        return torch.as_tensor(np.asarray(a, dtype=np.int64), device=self.device)
+
+    def _init_cpu_behaviors(self, spec, cpu_envs):
+        """Validate stateful fallback environments before expanding per-world arrays."""
         self.cpu_groups = [g for g in spec["groups"] if g["kind"] == "cpu"]
         self._cpu_envs = list(cpu_envs) if cpu_envs is not None else None
-        if (on_cpu.any() or self.cpu_groups) and (
-            self._cpu_envs is None or len(self._cpu_envs) != num_envs
+        if (np.asarray(spec["cpu_beh"], bool).any() or self.cpu_groups) and (
+            self._cpu_envs is None or len(self._cpu_envs) != self.B
         ):
             raise ValueError(
                 "BatchEnv: behaviours computed on the CPU need one CPU environment per world (they keep their "
                 "own state): use BatchEnv.from_envs(envs, cpu_behaviors=True) with one environment per world"
             )
-        kind = np.full(n_obj, -1)
-        kind[rvo], kind[sfm], kind[on_cpu] = 0, 1, 2
-        self.reactive_kind = tl(kind)
-        self.reactive_obj = tl(np.flatnonzero(kind >= 0))
-        group_reads = []
-        self.sfm_groups = []
-        for g in spec["groups"]:
-            if g["kind"] != "sfm":
-                continue
-            members = np.asarray(g["members"])
-            inside = np.zeros(n_obj, bool)
-            inside[members] = True
-            m = len(members)
-            # the other members, and the outside objects the role filter selects
-            sel = reads(np.zeros(m, int), members, inside) | reads(
-                np.full(m, g["target_roles"]), members, ~inside
-            )
-            group_reads.append(sel)
-            same = np.zeros((m, m), bool)
-            for social in g["social_groups"]:
-                same[np.ix_(social, social)] = True
-            self.sfm_groups.append(
-                {
-                    "members": tl(members),
-                    "par": t(np.tile(np.asarray(g["par"]), (m, 1))),
-                    "disc_mask": tb(sel & ~is_line[None]),
-                    "same": tb(same),
-                    "grouped": tb(same.any(-1)),
-                    "has_social": bool(same.any()),
-                    "coherence": g["coherence"],
-                    "repulsion": g["repulsion"],
-                    "threshold": g["threshold"],
-                    "gaze": g["gaze"],
-                    "vision": g["vision"],
-                }
-            )
-        self.goal_threshold, self.arrive_state = (
-            t(spec["goal_threshold"]),
-            tb(spec["arrive_state"]),
+
+    def _init_motion(self, spec, per_world):
+        robot = np.asarray(spec["robot"], bool)
+        static = np.asarray(spec["static"], bool)
+        kin = np.asarray(spec["kin"], np.int64)
+        self.is_robot = self._bool(robot)
+        self.static = self._bool(static)
+        self.unobstructed = self._bool(spec["unobstructed"])
+        self.kin = self._long(kin)
+        self.state_dim = self._long(spec["state_dim"])
+        self._any_pushed = bool(np.any(kin == PASSIVE))
+        self.vel_min = self._t(spec["vel_min"])
+        self.vel_max = self._t(spec["vel_max"])
+        self.acce = self._t(spec["acce"])
+        self.wheelbase = self._t(spec["wheelbase"])
+        self.acker_angular = self._bool(spec["acker_angular"])
+        self.kin_noise = self._bool(spec["kin_noise"])
+        self.alpha = self._t(spec["alpha"])
+        self.robot_index = self._long(np.flatnonzero(robot))
+        self.moving_index = self._long(np.flatnonzero(~static))
+        self._arange_o = torch.arange(self.n_obj, device=self.device)
+
+        self._state0 = self._t(per_world("state"))
+        self.state = self._state0.clone()
+        self.velocity = self._t(per_world("velocity"))
+        self.arrive = self._bool(per_world("arrive"))
+        self.collision = self._bool(per_world("collision"))
+        self.stop = self._bool(per_world("stop"))
+
+    def _init_goals(self, spec, per_world):
+        self.goal_threshold = self._t(spec["goal_threshold"])
+        self.arrive_state = self._bool(spec["arrive_state"])
+        self.wander = self._bool(spec["wander"])
+        self.loop = self._bool(spec["loop"])
+        self.range_low = self._t(spec["rl"])
+        self.range_high = self._t(spec["rh"])
+
+        self._goals0 = self._t(per_world("goals"))
+        self._n_goals0 = self._long(per_world("n_goals"))
+        self._goal_dim0 = self._long(per_world("goal_dim"))
+        self.goals = self._goals0.clone()
+        self.n_goals = self._n_goals0.clone()
+        self.goal_dim = self._goal_dim0.clone()
+        self.goal_index = torch.zeros(
+            self.B, self.n_obj, dtype=torch.long, device=self.device
         )
-        self.dash, self.angle_tolerance = tb(spec["dash"]), t(spec["angle_tolerance"])
-        self.robot_index = torch.nonzero(self.is_robot).flatten()
-        self.moving_index = torch.nonzero(~self.static).flatten()
-        self._map_static = None  # static objects against the grid map, computed once (see _map_collisions)
-        self._arange_o = torch.arange(n_obj, device=dev)
+        self.init_goals = self._t(per_world("init_goals"))
+        self.n_init_goals = self._long(per_world("n_init_goals"))
+        self.init_goal_dim = self._long(per_world("init_goal_dim"))
+        self.init_state = self._t(per_world("init_state"))
 
-        # ---- per-world state (B, n_obj, ...)
-        self._state0 = t(pw("state"))
-        self._goals0 = t(pw("goals"))
-        self.state, self.goals = self._state0.clone(), self._goals0.clone()
-        self.velocity = t(pw("velocity"))
-        self.goal_index = torch.zeros(B, n_obj, dtype=torch.long, device=dev)
-        self.arrive = tb(pw("arrive"))
-        self.collision = tb(pw("collision"))
-        self.stop = tb(pw("stop"))
+    def _init_geometry(self, specs, per_world):
+        """Build local shapes and return the owner of each line segment used by RVO and SFM."""
+        spec = specs[0]
+        n_scene = len(specs)
         self._static_dirty = True
-
-        # ---- geometry: circles (unit polygon scaled) and vertex shapes (polygons, polylines)
-        uv, ua, rin = _unit_circle()
-        self.unit_verts, self.unit_angles, self.M = t(uv), t(ua), len(uv)
-        circle = np.asarray(spec["circle"], bool)
-        self.is_circle = tb(circle)
-        # grid map: the occupancy grids of the scenes (world b uses scene b % n_scene), cells of reso at offset
-        self.is_map = tb(spec["is_map"])
-        self.scene_of_world = torch.arange(B, device=dev) % n_scene
+        self._map_static = None
+        self.obj_radius = self._t(per_world("obj_radius"))
+        self.centroid_local = self._t(per_world("centroid"))
+        self.is_map = self._bool(spec["is_map"])
+        self.scene_of_world = torch.arange(self.B, device=self.device) % n_scene
         self.map = None
-        if spec["map"] is not None:
+        grid_map = spec["map"]
+        if grid_map is not None:
             self.map = {
-                "obj": int(spec["map"]["obj"]),
-                "grid": tb(np.stack([sp["map"]["grid"] for sp in specs])),
-                "reso": spec["map"]["reso"],
-                "offset": spec["map"]["offset"],
-                "seen": not bool(spec["unobstructed"][spec["map"]["obj"]]),
+                "obj": int(grid_map["obj"]),
+                "grid": self._bool(np.stack([sp["map"]["grid"] for sp in specs])),
+                "reso": grid_map["reso"],
+                "offset": grid_map["offset"],
+                "seen": not bool(spec["unobstructed"][grid_map["obj"]]),
             }
-        self.cir_obj = tl(np.flatnonzero(circle))  # (C,)
-        self.cir_radius = t(pw("radius")[:, circle])  # (B, C)
+
+        uv, ua, rin = _unit_circle()
+        self.unit_verts, self.unit_angles, self.M = self._t(uv), self._t(ua), len(uv)
+        circle = np.asarray(spec["circle"], bool)
+        self.is_circle = self._bool(circle)
+        self.cir_obj = self._long(np.flatnonzero(circle))
+        self.cir_radius = self._t(per_world("radius")[:, circle])
         self.cir_rin = self.cir_radius * rin
-        self.cir_center_local = t(pw("center")[:, circle])  # (B, C, 2)
+        self.cir_center_local = self._t(per_world("center")[:, circle])
         self.C = int(circle.sum())
+
         pol = np.flatnonzero(~circle)
-        self.pol_obj = tl(pol)
+        self.pol_obj = self._long(pol)
         self.P = len(pol)
-        V = max([len(spec["verts"][i]) for i in pol] + [2])
         pn = np.array([len(spec["verts"][i]) for i in pol], dtype=int)
+        V = pn.max(initial=2)
         pvs = np.zeros(
             (n_scene, self.P, V, 2)
         )  # vertices of every scene, padded with the last one
@@ -851,115 +807,150 @@ class BatchEnv:
             if self.P
             else np.zeros((n_scene, 0))
         )
-        tile = num_envs // n_scene
-        self.pol_verts = t(np.tile(pvs, (tile, 1, 1, 1)))  # (B, P, V, 2)
-        self.pol_n, self.pol_closed = tl(pn), tb(np.asarray(spec["closed"])[pol])
-        self.pol_center_local = t(np.tile(cen, (tile, 1, 1)))  # (B, P, 2)
-        self.pol_bound = t(np.tile(bound, (tile, 1)))  # (B, P)
-        pv = pvs[0]
-        # object -> its slot among the circles / vertex shapes
-        slot = np.zeros(n_obj, int)
+        tile = self.B // n_scene
+        closed = np.asarray(spec["closed"], bool)[pol]
+        self.pol_verts = self._t(np.tile(pvs, (tile, 1, 1, 1)))  # (B, P, V, 2)
+        self.pol_n, self.pol_closed = self._long(pn), self._bool(closed)
+        self.pol_center_local = self._t(np.tile(cen, (tile, 1, 1)))  # (B, P, 2)
+        self.pol_bound = self._t(np.tile(bound, (tile, 1)))  # (B, P)
+        # Object index to its slot among circles or vertex shapes.
+        slot = np.empty(self.n_obj, int)
         slot[circle] = np.arange(self.C)
-        slot[~circle] = np.arange(self.P)
-        self.slot = tl(slot)
-        # edges of the vertex shapes, as a flat list of segments in the local frame
-        so, sv0, sv1 = [], [], []
-        for k, i in enumerate(pol):
-            n, closed = pn[k], bool(spec["closed"][i])
-            for e in range(n if closed else n - 1):
-                so.append(k)
-                sv0.append(e)
-                sv1.append((e + 1) % n)
-        self.seg_pol = tl(so)
-        self.seg_a_local = (
-            self.pol_verts[:, so, sv0] if len(so) else t(np.zeros((num_envs, 0, 2)))
-        )  # (B, G, 2)
-        self.seg_b_local = (
-            self.pol_verts[:, so, sv1] if len(so) else t(np.zeros((num_envs, 0, 2)))
-        )
-        del pv
-        seg_obj = self.pol_obj[self.seg_pol] if len(so) else tl([])
-        self.seg_obj = seg_obj
-        vis = ~self.unobstructed & ~self.is_map
-        self.seg_static = (self.static[seg_obj] & vis[seg_obj]) if len(so) else tb([])
-        self.seg_moving = (~self.static[seg_obj] & vis[seg_obj]) if len(so) else tb([])
-        self.cir_visible = vis[self.cir_obj] if self.C else tb([])
-        # segments of the line-string obstacles, which the reactive behaviours read one by one
-        owner = pol[np.asarray(so, dtype=int)] if len(so) else np.zeros(0, int)
-        ridx = np.flatnonzero(is_line[owner]) if len(so) else np.zeros(0, int)
-        self.line_seg_index = tl(ridx)
-        self.rvo_seg_mask = tb(rvo_reads[:, owner[ridx]])
-        self.sfm_seg_mask = tb(sfm_reads[:, owner[ridx]])
-        for g, sel in zip(self.sfm_groups, group_reads, strict=True):
-            g["seg_mask"] = tb(sel[:, owner[ridx]])
+        slot[pol] = np.arange(self.P)
+        self.slot = self._long(slot)
+        return self._init_segments(pol, pn, closed, spec["linestring"])
 
-        # ---- sensors, grouped by identical configuration
-        groups: dict = {}
-        for sen in spec["sensors"]:
-            key = (
-                sen["number"],
-                sen["range_min"],
-                sen["range_max"],
-                sen["angle_min"],
-                sen["angle_max"],
-                tuple(np.round(sen["offset"], 12)),
-                sen["std"],
-                sen["angle_std"],
-                sen["kind"],
-                sen["has_velocity"],
-                sen["motion_compensate"],
-                sen["velocity_std"],
+    def _init_segments(self, pol, counts, closed, linestring):
+        # Flatten edges in polygon order. Only closed shapes include the last-to-first edge.
+        shape, start, end = [], [], []
+        for k, n in enumerate(counts):
+            for e in range(n if closed[k] else n - 1):
+                shape.append(k)
+                start.append(e)
+                end.append((e + 1) % n)
+        self.seg_pol = self._long(shape)
+        self.seg_a_local = self.pol_verts[:, self.seg_pol, self._long(start)]
+        self.seg_b_local = self.pol_verts[:, self.seg_pol, self._long(end)]
+        self.seg_obj = self.pol_obj[self.seg_pol]
+        visible = ~self.unobstructed & ~self.is_map
+        static, seen = self.static[self.seg_obj], visible[self.seg_obj]
+        self.seg_static = static & seen
+        self.seg_moving = ~static & seen
+        self.cir_visible = visible[self.cir_obj]
+        owners = pol[np.asarray(shape, dtype=int)]
+        idx = np.flatnonzero(np.asarray(linestring, bool)[owners])
+        self.line_seg_index = self._long(idx)
+        return owners[idx]
+
+    def _init_behaviors(self, spec, line_owners):
+        self.dash = self._bool(spec["dash"])
+        self.angle_tolerance = self._t(spec["angle_tolerance"])
+        is_robot = np.asarray(spec["robot"], bool)
+        is_line = np.asarray(spec["linestring"], bool)
+        roles = np.asarray(spec["target_roles"])
+
+        def masks(owners, target_roles, *, group=False):
+            """Select neighbors once, then split disc objects from individual line segments."""
+            role = np.asarray(target_roles)[:, None]
+            selected = (
+                (role == RVO_ROLES["all"])
+                | ((role == RVO_ROLES["robot"]) & is_robot)
+                | ((role == RVO_ROLES["obstacle"]) & ~is_robot)
             )
-            groups.setdefault(key, []).append((sen["obj"], sen["pos"]))
-        self.sensor_groups = []
-        for (
-            number,
-            rmin,
-            rmax,
-            amin,
-            amax,
-            offset,
-            std,
-            astd,
-            kind,
-            has_velocity,
-            compensate,
-            vstd,
-        ), carriers in groups.items():
-            objs = [c[0] for c in carriers]
-            self.sensor_groups.append(
+            if group:
+                selected[:, owners] = True  # Role filters only apply outside the group.
+            selected &= np.arange(self.n_obj) != owners[:, None]
+            return self._bool(selected & ~is_line), self._bool(selected[:, line_owners])
+
+        rvo = np.asarray(spec["rvo"], bool)
+        rvo_obj = np.flatnonzero(rvo)
+        self.rvo_obj = self._long(rvo_obj)
+        par = np.asarray(spec["rvo_params"])[rvo]
+        self.rvo_vxmax = self._t(par[:, 0])
+        self.rvo_vymax = self._t(par[:, 1])
+        self.rvo_acce = self._t(par[:, 2])
+        self.rvo_factor = self._t(par[:, 3])
+        self.rvo_threshold = self._t(par[:, 4])
+        self.rvo_mode = self._long(np.asarray(spec["rvo_mode"])[rvo])
+        self.rvo_n_max = (
+            int(np.ceil(2 * par[:, 2].max() / RVO_STEP)) + 1 if rvo.any() else 1
+        )
+        self.rvo_disc_mask, self.rvo_seg_mask = masks(rvo_obj, roles[rvo])
+
+        sfm = np.asarray(spec["sfm"], bool)
+        sfm_obj = np.flatnonzero(sfm)
+        self.sfm_obj = self._long(sfm_obj)
+        self.sfm_par = self._t(np.asarray(spec["sfm_params"])[sfm])
+        self.sfm_disc_mask, self.sfm_seg_mask = masks(sfm_obj, roles[sfm])
+
+        on_cpu = np.asarray(spec["cpu_beh"], bool)
+        kind = np.full(self.n_obj, -1)
+        kind[rvo], kind[sfm], kind[on_cpu] = 0, 1, 2
+        self.reactive_kind = self._long(kind)
+        self.reactive_obj = self._long(np.flatnonzero(kind >= 0))
+
+        self.sfm_groups = []
+        for g in spec["groups"]:
+            if g["kind"] != "sfm":
+                continue
+            members = np.asarray(g["members"])
+            m = len(members)
+            discs, segments = masks(members, np.full(m, g["target_roles"]), group=True)
+            same = np.zeros((m, m), bool)
+            for social in g["social_groups"]:
+                same[np.ix_(social, social)] = True
+            self.sfm_groups.append(
                 {
-                    "obj": tl(objs),
-                    "pos": [c[1] for c in carriers],
-                    "kind": kind,
-                    "has_velocity": has_velocity,
-                    "motion_compensate": compensate,
-                    "velocity_std": vstd,
-                    "K": number,
-                    "range_min": rmin,
-                    "range_max": rmax,
-                    "std": std,
-                    "angle_std": astd,
-                    "offset": t(offset),
-                    "angles": torch.as_tensor(
-                        np.linspace(amin, amax, num=number), dtype=dtype, device=dev
-                    ),
-                    "ranges": torch.full(
-                        (B, len(objs), number), rmax, dtype=dtype, device=dev
-                    ),
-                    "valid": torch.zeros(
-                        B, len(objs), number, dtype=torch.bool, device=dev
-                    ),
+                    "members": self._long(members),
+                    "par": self._t(np.tile(np.asarray(g["par"]), (m, 1))),
+                    "disc_mask": discs,
+                    "same": self._bool(same),
+                    "grouped": self._bool(same.any(-1)),
+                    "has_social": bool(same.any()),
+                    "coherence": g["coherence"],
+                    "repulsion": g["repulsion"],
+                    "threshold": g["threshold"],
+                    "gaze": g["gaze"],
+                    "vision": g["vision"],
+                    "seg_mask": segments,
                 }
             )
-        #: contact solver and contact readings (``collision_mode: contact``), else ``None``
-        self.contact = BatchContact(self, specs) if self.mode == "contact" else None
-        #: velocity each drive is at (contact mode); it differs from ``velocity`` while a contact holds a body back
-        self.drive_velocity = (
-            self.contact.drive_velocity0() if self.contact is not None else None
-        )
-        self._refresh_geometry(static=True)
-        self._sensor_step()
+
+    def _init_sensors(self, sensors):
+        """Group identical scans in first-seen order, retaining each carrier and sensor slot."""
+        # Only scan parameters belong in the key. Specs can carry additional metadata.
+        fields = (
+            "kind", "has_velocity", "motion_compensate", "velocity_std", "number",
+            "range_min", "range_max", "std", "angle_std", "offset", "angle_min", "angle_max",
+        )  # fmt: skip
+        groups = {}
+        for sensor in sensors:
+            normalized = _normalized_sensor(sensor)
+            settings = {
+                ("K" if key == "number" else key): normalized[key] for key in fields
+            }
+            _, objects, positions = groups.setdefault(
+                tuple(settings.values()), (settings, [], [])
+            )
+            objects.append(sensor["obj"])
+            positions.append(sensor["pos"])
+
+        self.sensor_groups = []
+        for settings, objects, positions in groups.values():
+            number = settings["K"]
+            angles = np.linspace(
+                settings.pop("angle_min"), settings.pop("angle_max"), num=number
+            )
+            settings["offset"] = self._t(settings["offset"])
+            self.sensor_groups.append(
+                {
+                    "obj": self._long(objects),
+                    "pos": positions,
+                    **settings,
+                    "angles": self._t(angles),
+                }
+            )
+        # The first _sensor_step fills ranges, validity and any velocity readings.
 
     # ------------------------------------------------------------ constructors
     @classmethod
