@@ -102,6 +102,8 @@ The environment updates sensors after all objects have moved in a step. This avo
 
 `obj.get_lidar_detected_objects()` lists the objects that a beam of the last scan ends on, and `obj.lidar_detect_object(other)` tests a single one. The beams stop at the first object in their way, so an object hidden behind another one is not detected. Range noise does not change the result, and both functions work with `lidar2d` and `fmcw_lidar2d` sensors.
 
+After `batch.sync_to(env, b)`, both functions use the last scan from world `b` without casting the beams again or drawing new noise.
+
 ```python
 for obs in env.robot.get_lidar_detected_objects():
     print(f"The lidar of the robot detects {obs.name}.")

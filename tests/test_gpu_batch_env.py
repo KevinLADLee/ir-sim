@@ -307,6 +307,100 @@ def test_reset_set_state_and_sync(tmp_path):
     assert env.objects[0].arrive_flag == bool(genv.arrive[2, 0])
 
 
+@pytest.mark.parametrize("device", _devices())
+@pytest.mark.parametrize("kind", ["lidar2d", "fmcw_lidar2d"])
+def test_sync_lidar_occlusion(tmp_path, device, kind):
+    """Only world 1 has an obstacle in front of the original target."""
+    env = _make(
+        tmp_path,
+        f"""
+robot:
+  - kinematics: {{name: diff}}
+    state: [2, 2, 0]
+    sensors:
+      - {{name: {kind}, number: 1}}
+obstacle:
+  - number: 2
+    state: [[6, 2, 0], [4, 4, 0]]
+    shape: {{name: circle, radius: 0.5}}
+""",
+    )
+    robot, far, near = env.objects
+    robot.sensor_step()
+    assert robot.get_lidar_detected_objects() == [far]
+    batch = env.to_gpu(num_envs=2, device=device)
+    batch.set_state([2], [[4, 2, 0]], env_index=[1])
+    for b, target in [(1, near), (0, far)]:
+        batch.sync_to(env, b)
+        assert robot.get_lidar_detected_objects() == [target]
+
+
+@pytest.mark.parametrize("device", _devices())
+def test_sync_lidar_float32_direction(tmp_path, device):
+    """Rounding the beam heading differently can move the hit off a thin wall."""
+    env = _make(
+        tmp_path,
+        """
+world: {width: 20, height: 20}
+robot:
+  - kinematics: {name: diff}
+    state: [2, 10, -3]
+    sensors:
+      - {name: lidar2d, number: 1, offset: [0, 0, -2.3], range_max: 20}
+obstacle:
+  - shape: {name: linestring, vertices: [[8, 0], [8, 20]]}
+    state: [0, 0, 0]
+""",
+    )
+    env.to_gpu(device=device, dtype=torch.float32).sync_to(env)
+    assert env.robot.lidar_detect_object(env.obstacle_list[0])
+
+
+@pytest.mark.parametrize("device", _devices())
+@pytest.mark.parametrize("kind", ["lidar2d", "fmcw_lidar2d"])
+def test_sync_lidar_noisy_scan_after_place(tmp_path, device, kind, monkeypatch):
+    """The measured ranges and the hits on the wall belong to the same scan."""
+    env = _make(
+        tmp_path,
+        f"""
+robot:
+  - kinematics: {{name: diff}}
+    state: [1, 1, 0]
+    unobstructed: true
+    sensors:
+      - {{name: {kind}, number: 5, angle_range: 0.5, offset: [0.5, 0, -1.5707963267948966],
+          noise: true, std: 0.2, angle_std: 0.05}}
+obstacle:
+  - shape: {{name: linestring, vertices: [[6, 0], [6, 10]]}}
+    state: [0, 0, 0]
+""",
+    )
+    robot, wall = env.objects
+    lidar = robot.lidar
+    previous = lidar._geometry
+    batch = env.to_gpu(num_envs=2, device=device, dtype=torch.float64, seed=17)
+    mask = [[False, False], [True, False]]
+    state = batch.state.clone()
+    state[1, 0, :3] = state.new_tensor([2, 4, np.pi / 2])
+    batch.place(mask, state)
+    with monkeypatch.context() as patch:
+        patch.setattr(lidar, "step", lambda *_: pytest.fail("CPU rescan"))
+        patch.setattr(batch, "_cast", lambda *_: pytest.fail("batch rescan"))
+        batch.sync_to(env, 1)
+    np.testing.assert_array_equal(lidar.range_data, batch.lidar[1, 0].cpu().numpy())
+    np.testing.assert_allclose(lidar.lidar_origin.ravel(), [2, 4.5, 0], atol=1e-12)
+    assert lidar._geometry is not previous
+    assert robot.lidar_detect_object(wall)
+    # The noisy measurements do not end on the wall, the original rays do.
+    assert not np.allclose(lidar.range_data, lidar._hit_ranges)
+    np.testing.assert_allclose(lidar._hit_ranges * np.cos(lidar.cast_angles), 4)
+    # A later partial cast must not change the CPU snapshot.
+    state[1, 0, 0] = 3
+    batch.place(mask, state)
+    assert robot.lidar_detect_object(wall)
+    np.testing.assert_array_equal(lidar.state, robot.state[:3])
+
+
 def test_scan_noise_is_drawn_on_the_device(tmp_path):
     text = MIXED.replace("number: 30,", "number: 30, noise: true, std: 0.05,")
     env = _make(tmp_path, text)

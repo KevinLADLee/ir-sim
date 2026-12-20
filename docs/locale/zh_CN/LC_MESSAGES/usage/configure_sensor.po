@@ -293,5 +293,9 @@ msgid "`obj.get_lidar_detected_objects()` lists the objects that a beam of the l
 msgstr "`obj.get_lidar_detected_objects()` 列出上一次扫描中有光束落在其上的对象，`obj.lidar_detect_object(other)` 则判断单个对象。光束在遇到的第一个对象处停止，因此被其他对象挡住的对象不会被检测到。距离噪声不影响结果，这两个函数适用于 `lidar2d` 与 `fmcw_lidar2d` 传感器。"
 
 #: ../../source/usage/configure_sensor.md
+msgid "After `batch.sync_to(env, b)`, both functions use the last scan from world `b` without casting the beams again or drawing new noise."
+msgstr "调用 `batch.sync_to(env, b)` 后，这两个函数直接使用世界 `b` 的上一次扫描结果，无需重新扫描或重新采样噪声。"
+
+#: ../../source/usage/configure_sensor.md
 msgid "The FOV does not account for occlusion: an object behind another one is still detected. When occlusion matters, give the object a LiDAR and use `get_lidar_detected_objects()` or `lidar_detect_object()`."
 msgstr "FOV 不考虑遮挡：位于其他对象后方的对象仍会被检测到。需要考虑遮挡时，请为对象配置激光雷达并使用 `get_lidar_detected_objects()` 或 `lidar_detect_object()`。"
