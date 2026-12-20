@@ -10,7 +10,7 @@ import pytest
 torch = pytest.importorskip("torch")
 
 import irsim  # noqa: E402
-from irsim.gpu import BatchEnv  # noqa: E402
+from irsim.gpu import BatchEnv, spec_from_env  # noqa: E402
 
 MIXED = """
 world: {height: 20, width: 20, step_time: 0.1, collision_mode: stop}
@@ -551,6 +551,56 @@ def test_a_different_scene_in_every_world(tmp_path):
     # the scenes really differ
     assert not torch.allclose(genv.state[0], genv.state[1])
     assert not torch.allclose(genv.lidar[0], genv.lidar[2])
+
+
+def test_spec_waypoint_dimensions(tmp_path):
+    env = _make(
+        tmp_path,
+        "robot: [{kinematics: {name: omni}, behavior: {name: dash, loop: true}}]",
+    )
+    robot = env.robot
+    robot.set_goal([[1, 2], [3, 4, 5, 6]], init=True)
+    robot.set_goal([[3, 4, 5], [1, 2]])
+
+    # Each queue uses its last waypoint's width, capped at three coordinates.
+    spec = spec_from_env(env)
+    assert spec["goal_dim"][0] == 2
+    assert spec["init_goal_dim"][0] == 3
+    assert spec["goals"][0].tolist() == [[3, 4, 5], [1, 2, 0]]
+    assert spec["init_goals"][0].tolist() == [[1, 2, 0], [3, 4, 5]]
+
+    robot.set_goal(None, init=True)
+    spec = spec_from_env(env)
+    assert spec["n_goals"][0] == spec["n_init_goals"][0] == 0
+    assert spec["goal_dim"][0] == spec["init_goal_dim"][0] == 3
+    assert spec["goals"].shape == (1, 2, 3)
+
+
+def test_spec_preserves_resolved_motion_and_waypoints(tmp_path):
+    env = _make(
+        tmp_path,
+        """
+robot:
+  - kinematics: {name: omni}
+    behavior: {name: rvo, loop: true, mode: hrvo, vymax: 0.8}
+    goal: [5, 1, 0]
+  - kinematics: {name: acker}
+    shape: {name: rectangle, length: 1.6, width: 0.8, wheelbase: 1.0}
+    state: [2, 3, 0, 0.2]
+""",
+    )
+    robot, car = env.robot_list
+    route = [[5, 1, 0], [6, 2, 0], [7, 3, 0]]
+    robot.set_goal(route, init=True)
+    robot.set_goal(route[1:])
+
+    spec = spec_from_env(env)
+    np.testing.assert_array_equal(spec["state"][1], car.state.ravel())
+    assert spec["wheelbase"][1] == car.kf.wheelbase
+    assert spec["rvo_params"][0].tolist() == [1.5, 0.8, 1.0, 1.0, 3.0]
+    assert spec["rvo_mode"][0] == 1
+    assert spec["goals"][0, :2].tolist() == route[1:]
+    assert spec["init_goals"][0].tolist() == route
 
 
 def test_scenes_with_different_objects_are_refused(tmp_path):
@@ -1205,6 +1255,36 @@ def test_lidar_velocity_and_doppler_match_cpu(tmp_path, device):
             )
         else:
             assert np.abs(o.sensors[0].velocity - ref.sensors[0].velocity).max() < 1e-9
+
+
+@pytest.mark.parametrize("device", _devices())
+def test_lidar_slots_after_contact_sensor(tmp_path, device):
+    env = _make(
+        tmp_path,
+        """
+world: {collision_mode: contact}
+robot:
+  - kinematics: {name: diff}
+    sensors:
+      - {name: contact2d}
+      - {name: lidar2d, number: 8}
+      - {name: fmcw_lidar2d, number: 4, noise: false, velocity_noise_std: 0.05}
+""",
+    )
+    spec = spec_from_env(env)
+    assert [s["pos"] for s in spec["sensors"]] == [1, 2]
+    assert spec["sensors"][1]["velocity_std"] == 0.05
+
+    batch = BatchEnv(spec, device=device)
+    lidar, fmcw = batch.sensor_groups
+    lidar["ranges"].fill_(2)
+    fmcw["ranges"].fill_(3)
+    fmcw["radial_velocity"].fill_(0.5)
+    batch.sync_to(env)
+    _, scan, doppler = env.robot.sensors
+    np.testing.assert_array_equal(scan.range_data, 2)
+    np.testing.assert_array_equal(doppler.range_data, 3)
+    np.testing.assert_array_equal(doppler.radial_velocity, 0.5)
 
 
 def test_doppler_noise_is_drawn_on_the_device(tmp_path):

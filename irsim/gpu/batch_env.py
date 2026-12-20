@@ -81,17 +81,18 @@ import numpy as np
 import torch
 
 from irsim.gpu.contact import PASSIVE, BatchContact, contact_spec
+from irsim.gpu.rvo import MODES as RVO_MODES
+from irsim.gpu.rvo import ROLES as RVO_ROLES
 from irsim.gpu.rvo import rvo_velocity, velocity_xy
 from irsim.gpu.sfm import PARAMS as SFM_PARAMS
 from irsim.gpu.sfm import read_params as read_sfm_params
 from irsim.gpu.sfm import sfm_group_velocity, sfm_velocity
+from irsim.world.map.obstacle_map import OCCUPANCY_THRESHOLD
 
 ORIGIN_EPS = 1e-9  # irsim.lib.algorithm.ray_casting_2d.ORIGIN_EPS
 _NEIGHBOURS = (-1, 0, 1)
 KINEMATICS = {"diff": 1, "omni": 2, "omni_angular": 3, "acker": 4}
-_VEL_DIM = {0: 0, 1: 2, 2: 2, 3: 3, 4: 2, PASSIVE: 3}
-RVO_MODES = {"rvo": 0, "hrvo": 1, "vo": 2}
-RVO_ROLES = {"all": 0, "robot": 1, "obstacle": 2}
+_DASH_ANGLE_TOLERANCE = 0.1
 _MODES = ("stop", "unobstructed", "unobstructed_obstacles", "reactive", "contact")
 
 
@@ -160,26 +161,45 @@ def _groups_from_env(env, objs, cpu_behaviors=False) -> list:
 
 
 def spec_from_env(env, cpu_behaviors: bool = False) -> dict:
-    """Read every object of a CPU environment into plain arrays (one world). ``cpu_behaviors``: behaviours
-    without a tensor version are marked to be computed by the CPU environment instead of being refused."""
-    wp = env._world_param
+    """Export a resolved CPU environment as a single scene in object order.
+
+    With ``cpu_behaviors=True``, mark behaviours without a tensor implementation
+    for CPU fallback. Otherwise reject them at transfer.
+    """
+    wp = env.world_param
     mode = wp.collision_mode
     if mode not in _MODES:
         raise NotImplementedError(
             f"BatchEnv: collision_mode '{mode}' is not supported (supported: {_MODES})"
         )
     objs = list(env.objects)
-    n_obj = len(objs)
     groups = _groups_from_env(env, objs, cpu_behaviors)
-    grouped = {i for g in groups for i in g["members"]}
-    G = max(
-        [len(o._goal) if o._goal is not None else 0 for o in objs]
-        + [len(o._init_goal) if o._init_goal else 0 for o in objs]
-        + [2]
-    )
-    s = {
+    grouped = {i for group in groups for i in group["members"]}
+    spec = _allocate_spec(objs, wp, groups)
+    if mode == "contact":
+        spec["contact"] = contact_spec(env, objs)
+    for i, obj in enumerate(objs):
+        _read_motion(spec, i, obj)
+        if not spec["static"][i] and i not in grouped:
+            _read_behavior(spec, i, obj, cpu_behaviors)
+        _read_goals(spec, i, obj)
+        _read_shape(spec, i, obj)
+        _read_sensors(spec, i, obj.sensors)
+    return spec
+
+
+def _allocate_spec(objs, wp, groups):
+    """Allocate the single-scene arrays accepted by BatchEnv."""
+    n_obj = len(objs)
+    # A single-goal loop needs a second waypoint for the return to the start.
+    slots = 2
+    for obj in objs:
+        for queue in (obj._goal, obj._init_goal):
+            if queue is not None:
+                slots = max(slots, len(queue))
+    return {
         "dt": float(wp.step_time),
-        "mode": mode,
+        "mode": wp.collision_mode,
         "names": [o.name for o in objs],
         "robot": np.array([o.role == "robot" for o in objs]),
         "static": np.zeros(n_obj, bool),
@@ -192,13 +212,13 @@ def spec_from_env(env, cpu_behaviors: bool = False) -> dict:
         "acce": np.full((n_obj, 3), np.inf),
         "wheelbase": np.ones(n_obj),
         "acker_angular": np.zeros(n_obj, bool),
-        "goals": np.zeros((n_obj, G, 3)),
+        "goals": np.zeros((n_obj, slots, 3)),
         "goal_dim": np.full(n_obj, 3, int),
         "n_goals": np.zeros(n_obj, int),
         "goal_threshold": np.zeros(n_obj),
         "arrive_state": np.zeros(n_obj, bool),
         "dash": np.zeros(n_obj, bool),
-        "angle_tolerance": np.full(n_obj, 0.1),
+        "angle_tolerance": np.full(n_obj, _DASH_ANGLE_TOLERANCE),
         "circle": np.zeros(n_obj, bool),
         "is_map": np.zeros(n_obj, bool),
         "map": None,
@@ -213,197 +233,219 @@ def spec_from_env(env, cpu_behaviors: bool = False) -> dict:
         "loop": np.zeros(n_obj, bool),
         "rl": np.zeros((n_obj, 3)),
         "rh": np.zeros((n_obj, 3)),
-        "init_goals": np.zeros((n_obj, G, 3)),
+        "init_goals": np.zeros((n_obj, slots, 3)),
         "init_goal_dim": np.full(n_obj, 3, int),
         "n_init_goals": np.zeros(n_obj, int),
         "init_state": np.zeros((n_obj, 3)),
         "cpu_beh": np.zeros(n_obj, bool),
         "sfm": np.zeros(n_obj, bool),
-        "sfm_params": np.zeros((n_obj, 12)),
+        "sfm_params": np.zeros((n_obj, len(SFM_PARAMS))),
         "groups": groups,
         "rvo": np.zeros(n_obj, bool),
         "rvo_params": np.zeros((n_obj, 5)),
         "rvo_mode": np.zeros(n_obj, int),
         "target_roles": np.zeros(n_obj, int),
-        "obj_radius": np.array([float(o.radius) for o in objs]),
+        "obj_radius": np.empty(n_obj),
         "centroid": np.zeros((n_obj, 2)),
-        "linestring": np.array([o.shape == "linestring" for o in objs]),
+        # Preserve the inferred dtype of the original empty scene array.
+        "linestring": np.empty(n_obj, bool if n_obj else float),
         "velocity": np.zeros((n_obj, 3)),
         "arrive": np.array([bool(o.arrive_flag) for o in objs]),
         "collision": np.array([bool(o.collision_flag) for o in objs]),
         "stop": np.array([bool(o.stop_flag) for o in objs]),
     }
-    contact = mode == "contact"
-    if contact:
-        s["contact"] = contact_spec(env, objs)
-    for i, o in enumerate(objs):
-        kname = getattr(o.kf, "name", None)
-        # a body without a drive moves only in contact mode, where a finite mass lets contacts push it
-        pushed = contact and bool(o.kf.passive) and not o.static
-        s["static"][i] = bool(o.static) or (kname is None and not pushed)
-        if not s["static"][i]:
-            if kname not in KINEMATICS and not pushed:
-                raise NotImplementedError(
-                    f"BatchEnv: kinematics '{kname}' of {o.name} is not supported"
-                )
-            if getattr(o.kf, "noise", False) and not pushed:
-                alpha = [float(x) for x in o.kf.alpha][:4]
-                s["kin_noise"][i] = True
-                s["alpha"][i, : len(alpha)] = alpha
-            s["kin"][i] = PASSIVE if pushed else KINEMATICS[kname]
-            nv = _VEL_DIM[s["kin"][i]]
-            s["velocity"][i, :nv] = np.asarray(o._velocity, float).ravel()[:nv]
-            s["vel_min"][i, :nv] = np.asarray(o.vel_min, float).ravel()[:nv]
-            s["vel_max"][i, :nv] = np.asarray(o.vel_max, float).ravel()[:nv]
-            s["acce"][i, :nv] = np.asarray(o.info.acce, float).ravel()[:nv]
-            if kname == "acker":
-                s["wheelbase"][i] = float(o.kf.wheelbase)
-                if o.kf.mode not in ("steer", "angular"):
-                    raise NotImplementedError(
-                        f"BatchEnv: ackermann mode '{o.kf.mode}' is not supported"
-                    )
-                s["acker_angular"][i] = o.kf.mode == "angular"
-            ar = np.asarray(o.info.angle_range, float).ravel()
-            if not (abs(ar[0] + math.pi) < 1e-9 and abs(ar[1] - math.pi) < 1e-9):
-                raise NotImplementedError(
-                    f"BatchEnv: angle_range {ar.tolist()} of {o.name} is not supported"
-                )
-            s["wander"][i] = bool(getattr(o, "wander", False))
-            s["loop"][i] = bool(getattr(o, "loop", False)) and bool(o._init_goal)
-            s["rl"][i] = np.asarray(getattr(o, "rl", [0, 0, -math.pi]), float).ravel()[
-                :3
-            ]
-            s["rh"][i] = np.asarray(getattr(o, "rh", [10, 10, math.pi]), float).ravel()[
-                :3
-            ]
-            if s["loop"][i]:
-                s["n_init_goals"][i] = len(o._init_goal)
-                for k, g in enumerate(o._init_goal):
-                    g = np.asarray(g, float).ravel()
-                    s["init_goal_dim"][i] = min(3, len(g))
-                    s["init_goals"][i, k, : min(3, len(g))] = g[:3]
-                s["init_state"][i] = np.asarray(o._init_state, float).ravel()[:3]
-            # a group behaviour hands every member its velocity, so the member's own behaviour is not run
-            cfg = {} if i in grouped else dict(o.obj_behavior.behavior_dict or {})
-            beh = cfg.get("name")
-            if pushed and beh is not None:
-                raise NotImplementedError(
-                    f"BatchEnv: behaviour '{beh}' on {o.name}, a body without kinematics, is not supported"
-                )
-            if beh == "dash":
-                s["dash"][i] = True
-                s["angle_tolerance"][i] = float(cfg.get("angle_tolerance", 0.1))
-            elif beh == "sfm" and kname in ("diff", "omni"):
-                s["sfm"][i] = True
-                s["sfm_params"][i] = read_sfm_params(cfg, o.name)
-                s["target_roles"][i] = RVO_ROLES.get(cfg.get("target_roles", "all"), 0)
-            elif beh == "rvo" and kname in ("diff", "omni"):
-                s["rvo"][i] = True
-                s["rvo_params"][i] = [
-                    float(cfg.get("vxmax", 1.5)),
-                    float(cfg.get("vymax", 1.5)),
-                    float(cfg.get("acce", 1.0)),
-                    float(cfg.get("factor", 1.0)),
-                    float(cfg.get("neighbor_threshold", 3.0)),
-                ]
-                mode = cfg.get("mode", "rvo")
-                if mode not in RVO_MODES:
-                    raise NotImplementedError(
-                        f"BatchEnv: rvo mode '{mode}' of {o.name} is not supported"
-                    )
-                s["rvo_mode"][i] = RVO_MODES[mode]
-                s["target_roles"][i] = RVO_ROLES.get(cfg.get("target_roles", "all"), 0)
-            elif beh is not None:
-                if not cpu_behaviors:
-                    raise NotImplementedError(
-                        f"BatchEnv: behaviour '{beh}' of {o.name} ({kname}): {_ON_CPU}"
-                    )
-                s["cpu_beh"][i] = True
-        st = np.asarray(o.state, float).ravel()
-        s["state_dim"][i] = len(st)
-        s["state"][i, : min(4, len(st))] = st[:4]
-        if o._goal is not None and len(o._goal):
-            s["n_goals"][i] = len(o._goal)
-            for k, g in enumerate(o._goal):
-                g = np.asarray(g, float).ravel()
-                s["goal_dim"][i] = min(3, len(g))
-                s["goals"][i, k, : min(3, len(g))] = g[:3]
-        s["goal_threshold"][i] = float(o.goal_threshold)
-        if o.arrive_mode not in ("position", "state"):
+
+
+def _read_motion(s, i, obj):
+    """Pack the handler's resolved limits and the motion supported in this mode."""
+    state = np.asarray(obj.state, float).ravel()
+    s["state_dim"][i] = len(state)
+    s["state"][i, : min(4, len(state))] = state[:4]
+    kf = obj.kf
+    name = obj.kinematics
+    pushed = s["mode"] == "contact" and obj.passive and not obj.static
+    s["static"][i] = obj.static or (name is None and not pushed)
+    if s["static"][i]:
+        return
+    if name not in KINEMATICS and not pushed:
+        raise NotImplementedError(
+            f"BatchEnv: kinematics '{name}' of {obj.name} is not supported"
+        )
+    if getattr(kf, "noise", False) and not pushed:
+        alpha = [float(x) for x in kf.alpha][:4]
+        s["kin_noise"][i] = True
+        s["alpha"][i, : len(alpha)] = alpha
+    s["kin"][i] = PASSIVE if pushed else KINEMATICS[name]
+    width = kf.action_dim
+    for key, value in (
+        ("velocity", obj.velocity),
+        ("vel_min", obj.vel_min),
+        ("vel_max", obj.vel_max),
+        ("acce", obj.info.acce),
+    ):
+        s[key][i, :width] = np.asarray(value, float).ravel()[:width]
+    if name == "acker":
+        s["wheelbase"][i] = float(kf.wheelbase)
+        if kf.mode not in ("steer", "angular"):
             raise NotImplementedError(
-                f"BatchEnv: arrive_mode '{o.arrive_mode}' is not supported"
+                f"BatchEnv: ackermann mode '{kf.mode}' is not supported"
             )
-        s["arrive_state"][i] = o.arrive_mode == "state"
-        geom = o.gf._original_geometry
-        s["centroid"][i] = np.asarray(geom.centroid.coords, float)[0]
-        if o.shape == "map":
-            # the grid map (world ``obstacle_map``): cast and tested through its occupancy grid
-            if s["map"] is not None or o.grid_map is None:
-                raise NotImplementedError(
-                    "BatchEnv: one grid map with an occupancy grid is supported"
-                )
-            if not o.static or np.abs(np.asarray(o.state, float)).max() > 0:
-                raise NotImplementedError(
-                    "BatchEnv: a grid map that moves is not supported"
-                )
-            reso = np.asarray(o.grid_reso, float).ravel()
-            offset = np.asarray(o.world_offset, float).ravel()
-            s["is_map"][i] = True
-            s["verts"][i] = np.full((2, 2), 1.0e6)  # placeholder body, never used
-            s["closed"][i] = False
-            s["map"] = {
-                "obj": i,
-                "grid": np.asarray(o.grid_map) > 50,  # obstacle_map.OCCUPANCY_THRESHOLD
-                "reso": (float(reso[0]), float(reso[-1])),
-                "offset": (float(offset[0]), float(offset[1])),
-            }
-        elif o.shape == "circle":
-            c = np.asarray(geom.exterior.coords, float)[:-1]
-            s["circle"][i] = True
-            s["center"][i] = c.mean(axis=0)
-            s["radius"][i] = float(np.hypot(*(c - c.mean(axis=0)).T).max())
-        elif geom.geom_type == "Polygon":
-            if len(geom.interiors):
-                raise NotImplementedError(
-                    f"BatchEnv: polygon with holes ({o.name}) is not supported"
-                )
-            s["verts"][i] = np.asarray(geom.exterior.coords, float)[:-1]
-        elif geom.geom_type == "LineString":
-            s["verts"][i] = np.asarray(geom.coords, float)
-            s["closed"][i] = False
+        s["acker_angular"][i] = kf.mode == "angular"
+    ar = np.asarray(obj.info.angle_range, float).ravel()
+    if not (abs(ar[0] + math.pi) < 1e-9 and abs(ar[1] - math.pi) < 1e-9):
+        raise NotImplementedError(
+            f"BatchEnv: angle_range {ar.tolist()} of {obj.name} is not supported"
+        )
+
+
+def _pack_goals(queue, dest):
+    """Pack one waypoint queue. The spec records the last waypoint's width."""
+    if queue is None or len(queue) == 0:
+        return 0, 3
+    for k, goal in enumerate(queue):
+        values = np.asarray(goal, float).ravel()[:3]
+        dest[k, : len(values)] = values
+    return len(queue), len(values)
+
+
+def _read_goals(s, i, obj):
+    # The public goal is only the next waypoint. Keep both the remaining
+    # queue at transfer and the initial route used for subsequent loops.
+    if not s["static"][i]:
+        s["wander"][i] = bool(obj.wander)
+        s["loop"][i] = bool(obj.loop) and bool(obj._init_goal)
+        s["rl"][i] = np.asarray(obj.rl, float).ravel()[:3]
+        s["rh"][i] = np.asarray(obj.rh, float).ravel()[:3]
+        if s["loop"][i]:
+            s["n_init_goals"][i], s["init_goal_dim"][i] = _pack_goals(
+                obj._init_goal, s["init_goals"][i]
+            )
+            s["init_state"][i] = np.asarray(obj.init_state, float).ravel()[:3]
+    s["n_goals"][i], s["goal_dim"][i] = _pack_goals(obj._goal, s["goals"][i])
+    s["goal_threshold"][i] = float(obj.goal_threshold)
+    if obj.arrive_mode not in ("position", "state"):
+        raise NotImplementedError(
+            f"BatchEnv: arrive_mode '{obj.arrive_mode}' is not supported"
+        )
+    s["arrive_state"][i] = obj.arrive_mode == "state"
+
+
+def _read_behavior(s, i, obj, cpu_behaviors):
+    cfg = obj.obj_behavior.behavior_dict or {}
+    name = cfg.get("name")
+    if name is None:
+        return
+    kin = obj.kinematics
+    if s["kin"][i] == PASSIVE:
+        raise NotImplementedError(
+            f"BatchEnv: behaviour '{name}' on {obj.name}, a body without kinematics, is not supported"
+        )
+    if name == "dash":
+        s["dash"][i] = True
+        s["angle_tolerance"][i] = float(
+            cfg.get("angle_tolerance", _DASH_ANGLE_TOLERANCE)
+        )
+    elif name in ("sfm", "rvo") and kin in ("diff", "omni"):
+        s[name][i] = True
+        if name == "sfm":
+            s["sfm_params"][i] = read_sfm_params(cfg, obj.name)
         else:
-            raise NotImplementedError(
-                f"BatchEnv: shape '{o.shape}' ({geom.geom_type}) of {o.name} is not supported"
-            )
-        for pos, sensor in enumerate(o.sensors):
-            kind = getattr(sensor, "sensor_type", None)
-            if kind == "contact2d" and contact:
-                continue  # read for every object from BatchEnv.contact
-            if kind not in ("lidar2d", "fmcw_lidar2d"):
+            from irsim.lib.behavior.behavior_methods import _rvo_params
+
+            vx, vy, acce, factor, mode, threshold = _rvo_params(cfg)
+            s["rvo_params"][i] = [float(x) for x in (vx, vy, acce, factor, threshold)]
+            if mode not in RVO_MODES:
                 raise NotImplementedError(
-                    f"BatchEnv: sensor '{kind or type(sensor).__name__}' is not supported"
+                    f"BatchEnv: rvo mode '{mode}' of {obj.name} is not supported"
                 )
-            s["sensors"].append(
-                {
-                    "obj": i,
-                    "pos": pos,
-                    "kind": kind,
-                    "has_velocity": bool(sensor.has_velocity),
-                    "motion_compensate": bool(
-                        getattr(sensor, "motion_compensate", False)
-                    ),
-                    "velocity_std": float(getattr(sensor, "velocity_noise_std", 0.0)),
-                    "number": int(sensor.number),
-                    "range_min": float(sensor.range_min),
-                    "range_max": float(sensor.range_max),
-                    "angle_min": float(sensor.angle_min),
-                    "angle_max": float(sensor.angle_max),
-                    "offset": np.asarray(sensor.offset, float).ravel()[:3],
-                    "std": float(sensor.std) if sensor.noise else 0.0,
-                    "angle_std": float(sensor.angle_std) if sensor.noise else 0.0,
-                }
+            s["rvo_mode"][i] = RVO_MODES[mode]
+        s["target_roles"][i] = RVO_ROLES.get(
+            cfg.get("target_roles", "all"), RVO_ROLES["all"]
+        )
+    elif cpu_behaviors:
+        s["cpu_beh"][i] = True
+    else:
+        raise NotImplementedError(
+            f"BatchEnv: behaviour '{name}' of {obj.name} ({kin}): {_ON_CPU}"
+        )
+
+
+def _read_shape(s, i, obj):
+    geom = obj.original_geometry
+    s["obj_radius"][i] = float(obj.radius)
+    s["centroid"][i] = obj.original_centroid.T[0]
+    s["linestring"][i] = obj.shape == "linestring"
+    if obj.shape == "map":
+        # the grid map (world ``obstacle_map``): cast and tested through its occupancy grid
+        if s["map"] is not None or obj.grid_map is None:
+            raise NotImplementedError(
+                "BatchEnv: one grid map with an occupancy grid is supported"
             )
-    return s
+        if not obj.static or np.abs(np.asarray(obj.state, float)).max() > 0:
+            raise NotImplementedError(
+                "BatchEnv: a grid map that moves is not supported"
+            )
+        reso = np.asarray(obj.grid_reso, float).ravel()
+        offset = np.asarray(obj.world_offset, float).ravel()
+        s["is_map"][i] = True
+        s["verts"][i] = np.full((2, 2), 1.0e6)  # placeholder body, never used
+        s["closed"][i] = False
+        s["map"] = {
+            "obj": i,
+            "grid": np.asarray(obj.grid_map) > OCCUPANCY_THRESHOLD,
+            "reso": (float(reso[0]), float(reso[-1])),
+            "offset": (float(offset[0]), float(offset[1])),
+        }
+    elif obj.shape == "circle" or geom.geom_type == "Polygon":
+        vertices = np.asarray(geom.exterior.coords, float)[:-1]
+        if obj.shape == "circle":
+            # Keep the scan radius consistent with the buffered ring and its rounding.
+            s["circle"][i] = True
+            center = vertices.mean(axis=0)
+            s["center"][i] = center
+            s["radius"][i] = float(np.hypot(*(vertices - center).T).max())
+        elif len(geom.interiors):
+            raise NotImplementedError(
+                f"BatchEnv: polygon with holes ({obj.name}) is not supported"
+            )
+        else:
+            s["verts"][i] = vertices
+    elif geom.geom_type == "LineString":
+        s["verts"][i] = np.asarray(geom.coords, float)
+        s["closed"][i] = False
+    else:
+        raise NotImplementedError(
+            f"BatchEnv: shape '{obj.shape}' ({geom.geom_type}) of {obj.name} is not supported"
+        )
+
+
+def _read_sensors(s, i, sensors):
+    for pos, sensor in enumerate(sensors):
+        kind = getattr(sensor, "sensor_type", None)
+        if kind == "contact2d" and s["mode"] == "contact":
+            continue  # read for every object from BatchEnv.contact
+        if kind not in ("lidar2d", "fmcw_lidar2d"):
+            raise NotImplementedError(
+                f"BatchEnv: sensor '{kind or type(sensor).__name__}' is not supported"
+            )
+        s["sensors"].append(
+            {
+                "obj": i,
+                "pos": pos,
+                "kind": kind,
+                "has_velocity": bool(sensor.has_velocity),
+                "motion_compensate": bool(getattr(sensor, "motion_compensate", False)),
+                "velocity_std": float(getattr(sensor, "velocity_noise_std", 0.0)),
+                "number": int(sensor.number),
+                "range_min": float(sensor.range_min),
+                "range_max": float(sensor.range_max),
+                "angle_min": float(sensor.angle_min),
+                "angle_max": float(sensor.angle_max),
+                "offset": np.asarray(sensor.offset, float).ravel()[:3],
+                "std": float(sensor.std) if sensor.noise else 0.0,
+                "angle_std": float(sensor.angle_std) if sensor.noise else 0.0,
+            }
+        )
 
 
 _SAME = (

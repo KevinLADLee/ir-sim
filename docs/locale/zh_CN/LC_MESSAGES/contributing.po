@@ -177,6 +177,10 @@ msgstr "我们使用 **pytest** 作为测试框架。要运行所有测试："
 msgid "Please add tests for any new functionality or bug fix."
 msgstr "请为任何新功能或错误修复添加测试。"
 
+#: ../../source/contributing.md
+msgid "When extending `spec_from_env`, read the resolved IR-SIM objects and handlers. Keep the original sensor indices and use the last waypoint's width (up to three coordinates) for each goal queue."
+msgstr "扩展 `spec_from_env` 时，读取 IR-SIM 已解析的对象和处理器配置。保留传感器在原列表中的索引。每个目标队列的维度取最后一个航点的坐标数，最多三维。"
+
 #: ../../source/contributing.md:82
 msgid "Pull Requests"
 msgstr "Pull Request"

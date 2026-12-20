@@ -77,6 +77,8 @@ pytest
 
 Please add tests for any new functionality or bug fix.
 
+When extending `spec_from_env`, read the resolved IR-SIM objects and handlers. Keep the original sensor indices and use the last waypoint's width (up to three coordinates) for each goal queue.
+
 ---
 
 ## Pull Requests
