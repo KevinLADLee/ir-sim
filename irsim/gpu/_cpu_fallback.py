@@ -50,16 +50,23 @@ def assign_cpu_groups(batch: BatchEnv, cmd, commanded):
         env = _sync_world(batch, b)
         offset = b * batch.n_obj
         for spec in batch.cpu_groups:
-            group = env._object_groups[spec["group"]]
-            for i, action in group_commands(group, spec["members"]):
+            number, members = spec["group"], spec["members"]
+            # Only restore gaps for the exported layout. A custom spec can
+            # explicitly assign the first commands to a different subset.
+            mapping = batch._cpu_group_slots.get((b, number))
+            if mapping is not None and list(members) == mapping[0]:
+                members = mapping[1]
+            for i, action in group_commands(env._object_groups[number], members):
+                if i is None:
+                    continue
                 indices[used] = offset + objects[i]
                 _write_command(out[used], action)
                 used += 1
     if not used:
         return
     keys, values = indices[:used], out[:used]
-    # Ordered, disjoint groups already have unique destinations. For overlaps,
-    # keep the last valid command before writing to the device.
+    # For overlapping groups, BatchEnv historically keeps the last valid
+    # command. The native step keeps the first. YAML groups are disjoint.
     if (keys[1:] <= keys[:-1]).any():
         keys, last = np.unique(keys[::-1], return_index=True)
         values = values[::-1][last]

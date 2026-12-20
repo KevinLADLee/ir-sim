@@ -29,11 +29,10 @@ def _assign_action(batch: BatchEnv, cmd, commanded, action, action_index):
     )
     if values.dim() == 2:
         values = values[None].expand(batch.B, -1, -1)
-    idx = (
-        batch.robot_index
-        if action_index is None
-        else torch.as_tensor(action_index, device=batch.device)
-    )
+    idx = batch.robot_index
+    if action_index is not None:
+        # Match the nonnegative IDs in reactive_obj and retain index bounds checks.
+        idx = batch._arange_o[torch.as_tensor(action_index, device=batch.device)]
     full = cmd.new_zeros((batch.B, idx.shape[0], 3))
     full[..., : values.shape[-1]] = values
     cmd[:, idx] = full

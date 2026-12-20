@@ -12,12 +12,12 @@ from irsim.world.object_base import ObjectBase
 
 torch = pytest.importorskip("torch")
 
-from irsim.gpu import BatchEnv  # noqa: E402
+from irsim.gpu import BatchEnv, spec_from_env  # noqa: E402
 
 
 @pytest.fixture(params=["cpu"] + (["cuda"] if torch.cuda.is_available() else []))
 def make_batch(request, tmp_path, env_factory):
-    def make(settings, update="sequential", worlds=1):
+    def make(settings, update="sequential", worlds=1, delete=()):
         path = tmp_path / "dispatch.yaml"
         path.write_text(f"""
 world: {{step_time: 0.1, collision_mode: unobstructed}}
@@ -34,6 +34,8 @@ obstacle:
             env_factory(str(path), headless=True, log_level="CRITICAL")
             for _ in range(worlds)
         ]
+        for env, slot in zip(envs, delete, strict=False):
+            env.delete_object(env.robot_list[slot].id)
         return BatchEnv.from_envs(
             envs,
             cpu_behaviors=True,
@@ -63,6 +65,21 @@ def test_fallback_reads_objects_at_their_turn(make_batch, monkeypatch, update):
     x0, x1, x2 = (1.05, 3.025, 5.025) if update == "sequential" else (1, 3, 5)
     np.testing.assert_allclose(seen, [[x0, 5, 7], [x0, x1, 7], [x0, x1, x2]])
     assert batch.velocity[0, :4, 0].tolist() == [0.5, 0.25, 0.25, 0.25]
+
+
+@pytest.mark.parametrize("update", ["sequential", "synchronous"])
+@pytest.mark.parametrize("behavior", ["rvo", "sfm", "fallback"])
+def test_negative_action_index_overrides_reactive_behavior(
+    make_batch, monkeypatch, update, behavior
+):
+    def fallback(**kwargs):
+        return np.array([[0.75], [0.0]])
+
+    monkeypatch.setitem(behaviors_map, ("omni", "fallback"), fallback)
+    batch = make_batch(f"behavior: {{name: {behavior}}}", update)
+    # The last object is an obstacle. The last robot is at -2.
+    batch.step([[0.0, 0.5]], action_index=[-2])
+    assert batch.velocity[0, 3, :2].tolist() == [0.0, 0.5]
 
 
 def test_fallback_keeps_handler_state_and_skips_unused_neighbors(
@@ -123,6 +140,36 @@ def test_group_zero_and_absent_commands_are_distinct_in_each_world(
     batch.step()
     # Only explicit braking goes through the acceleration window.
     np.testing.assert_allclose(batch.velocity[:, :2, 0].cpu(), [[0, 0.75], [0.75, 0]])
+
+
+def test_group_fallback_after_member_deletion(make_batch, monkeypatch):
+    def slots(members, **kwargs):
+        return [np.array([[i / 4], [0.0]]) for i, _ in enumerate(members, 1)]
+
+    monkeypatch.setitem(group_behaviors_map, ("omni", "slots"), slots)
+    batch = make_batch("group_behavior: {name: slots}", worlds=2, delete=(0, 1))
+    # The same live indices refer to different original slots in each world.
+    expected = []
+    for env in batch._cpu_envs:
+        env.step()
+        expected.append([obj.velocity[0, 0] for obj in env.robot_list])
+    batch.step()
+    assert batch.velocity[:, :3, 0].tolist() == expected
+
+
+def test_short_group_specs_keep_explicit_member_order(make_batch, monkeypatch):
+    def slots(members, **kwargs):
+        return [[i / 4, 0.0] for i, _ in enumerate(members, 1)]
+
+    monkeypatch.setitem(group_behaviors_map, ("omni", "slots"), slots)
+    original = make_batch("group_behavior: {name: slots}")
+    env = original._cpu_envs[0]
+    spec = spec_from_env(env, cpu_behaviors=True)
+    group = spec["groups"][0]
+    spec["groups"] = [{**group, "members": [0]}, {**group, "members": [3, 1]}]
+    batch = BatchEnv(spec, cpu_envs=[env], device=original.device)
+    batch.step()
+    assert batch.velocity[0, :4, 0].tolist() == [0.25, 0.5, 0, 0.25]
 
 
 def test_group_fallback_packs_overlapping_members(make_batch, monkeypatch):

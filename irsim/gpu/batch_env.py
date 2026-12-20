@@ -274,6 +274,23 @@ class BatchEnv:
                 "own state): use BatchEnv.from_envs(envs, cpu_behaviors=True) with one environment per world"
             )
 
+        # A native group can retain objects deleted before conversion. Record
+        # gaps per world, since identical live indices may come from different slots.
+        self._cpu_group_slots = {}
+        for b, env in enumerate(self._cpu_envs or ()):
+            position = None
+            for group in self.cpu_groups:
+                number = group["group"]
+                members = env._object_groups[number].members
+                if len(members) <= len(group["members"]):
+                    continue
+                if position is None:
+                    position = {id(obj): i for i, obj in enumerate(env.objects)}
+                slots = [position.get(id(member)) for member in members]
+                if None in slots:
+                    live = [i for i in slots if i is not None]
+                    self._cpu_group_slots[b, number] = live, slots
+
     def _init_motion(self, batch: SceneBatch):
         spec = batch.first
         robot = np.asarray(spec["robot"], bool)
@@ -604,7 +621,8 @@ class BatchEnv:
         """Advance every world by one step.
 
         ``action`` overrides the behaviour of the objects in ``action_index``
-        (all robots in order by default). Pass velocities of shape ``(n, d)``
+        (all robots in order by default). Negative indices count from the
+        end of the object list. Pass velocities of shape ``(n, d)``
         for all worlds or ``(B, n, d)`` for per-world commands. Each row follows
         the object's kinematics (up to three components, zero-padded).
         Objects without an explicit action follow their configured behaviour.
