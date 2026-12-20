@@ -59,6 +59,41 @@ def test_spec_batch_pads_remaining_and_loop_goals_without_mutating_input(scene, 
         BatchEnv(specs, num_envs=3, device=device)
 
 
+def test_empty_scene_list_is_rejected():
+    with pytest.raises(ValueError, match="at least one scene"):
+        BatchEnv([], device="cpu")
+
+
+@pytest.mark.parametrize("num_envs", [0, -2])
+def test_nonpositive_world_count_is_rejected(scene, num_envs):
+    spec = spec_from_env(scene)
+    with pytest.raises(ValueError, match="num_envs must be positive"):
+        BatchEnv([spec, spec], num_envs=num_envs, device="cpu")
+
+
+@pytest.mark.parametrize("field", ["pos", "number"])
+def test_missing_sensor_field_identifies_scene(scene, field):
+    spec = spec_from_env(scene)
+    other = deepcopy(spec)
+    del other["sensors"][0][field]
+    with pytest.raises(ValueError, match=f"scene 1.*{field}"):
+        BatchEnv([spec, other], device="cpu")
+
+
+@pytest.mark.parametrize("device", DEVICES)
+def test_sensor_metadata_does_not_affect_scene_matching(scene, device):
+    spec = spec_from_env(scene)
+    spec["sensors"][0]["calibration"] = np.array([1, 2])
+    other = deepcopy(spec)
+    other["sensors"][0]["calibration"][0] = 3
+    batch = BatchEnv([spec, other], device=device)
+    assert batch.sensor_groups[0]["obj"].tolist() == [0, 1]
+
+    other["sensors"][0]["obj"] = 1
+    with pytest.raises(ValueError, match="scene 1 differs from scene 0 in its sensors"):
+        BatchEnv([spec, other], device=device)
+
+
 @pytest.mark.parametrize("device", DEVICES)
 def test_sensor_grouping_preserves_mounts_and_checks_scene_layout(scene, device):
     spec = spec_from_env(scene)

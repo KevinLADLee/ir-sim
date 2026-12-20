@@ -17,9 +17,13 @@ class SceneBatch:
 
     def __init__(self, spec, num_envs):
         self.specs = [spec] if isinstance(spec, dict) else list(spec)
+        if not self.specs:
+            raise ValueError("BatchEnv: at least one scene is required")
         self.first = self.specs[0]
         n_scene = len(self.specs)
         self.size = n_scene if num_envs is None else int(num_envs)
+        if self.size <= 0:
+            raise ValueError(f"BatchEnv: num_envs must be positive, got {self.size}")
         if self.size % n_scene:
             raise ValueError(
                 f"BatchEnv: num_envs ({self.size}) must be a multiple of the number of scenes ({n_scene})"
@@ -61,13 +65,7 @@ class SceneBatch:
         )
 
 
-def _normalized_sensor(sensor):
-    """Use the same 12-decimal mount precision for scene matching and scan grouping."""
-    return {**sensor, "offset": tuple(np.round(sensor["offset"], 12))}
-
-
-# Only scan parameters determine grouping. A caller may attach other metadata
-# to a spec, including unhashable values such as calibration notes.
+# Scene matching and scan grouping ignore extra metadata such as calibration notes.
 _SCAN_FIELDS = (
     "kind",
     "has_velocity",
@@ -84,16 +82,25 @@ _SCAN_FIELDS = (
 )
 
 
+def _normalized_sensor(sensor, scene=0):
+    """Keep the carrier and slot separate from the shared scan settings."""
+    try:
+        settings = {field: sensor[field] for field in _SCAN_FIELDS}
+        settings["offset"] = tuple(np.round(settings["offset"], 12))
+        return sensor["obj"], sensor["pos"], settings
+    except KeyError as exc:
+        raise ValueError(f"BatchEnv: scene {scene} sensor is missing {exc}") from exc
+
+
 def sensor_groups(sensors):
     """Group identical scan configurations in first-seen order, keeping the carrier and slot."""
     groups = {}
     for sensor in sensors:
-        normalized = _normalized_sensor(sensor)
-        settings = {field: normalized[field] for field in _SCAN_FIELDS}
+        obj, pos, settings = _normalized_sensor(sensor)
         key = tuple(settings.values())
         _, objects, positions = groups.setdefault(key, (settings, [], []))
-        objects.append(sensor["obj"])
-        positions.append(sensor["pos"])
+        objects.append(obj)
+        positions.append(pos)
     return groups.values()
 
 
@@ -147,7 +154,7 @@ def _check_same_structure(specs):
                 raise ValueError(
                     f"BatchEnv: scene {k} differs from scene 0 in the shape of object {i}"
                 )
-        if [_normalized_sensor(d) for d in sp["sensors"]] != [
+        if [_normalized_sensor(d, k) for d in sp["sensors"]] != [
             _normalized_sensor(d) for d in first["sensors"]
         ]:
             raise ValueError(f"BatchEnv: scene {k} differs from scene 0 in its sensors")
