@@ -467,6 +467,17 @@ def _wrap(theta):
     return torch.remainder(theta + math.pi, 2 * math.pi) - math.pi
 
 
+def _lidar_rays(group, state, jitter):
+    """Use the same device precision for casting and for restoring the scan on the CPU."""
+    c, s = torch.cos(state[:, 2]), torch.sin(state[:, 2])
+    x, y, yaw = group["offset"][:3].unbind()
+    origin = torch.stack((state[:, 0] + x * c - y * s, state[:, 1] + x * s + y * c), -1)
+    angles = (state[:, 2] + yaw)[:, None] + group["angles"][None]
+    if jitter is not None:
+        angles = angles + jitter
+    return origin, torch.stack((torch.cos(angles), torch.sin(angles)), -1)
+
+
 def _ray_segments(origin, D, A, Bv, maxr):
     """Rays ``origin``, ``D`` against segments ``A``, ``Bv`` (broadcast together) -> distances, ``inf`` where missed;
     port of ``lidar_batch._pair_segment_distances`` (collinear overlaps as in the caster)."""
@@ -1668,19 +1679,15 @@ class BatchEnv:
             bi, obj = pairs[0], g["obj"][pairs[1]]
             shape = (bi.shape[0], K)
         st = self.state[bi, obj]
-        c, s = torch.cos(st[:, 2]), torch.sin(st[:, 2])
-        off = g["offset"]
-        Og = torch.stack(
-            (st[:, 0] + off[0] * c - off[1] * s, st[:, 1] + off[0] * s + off[1] * c), -1
-        )
-        ang = (st[:, 2] + off[2])[:, None] + g["angles"][None]
-        if (
-            g["angle_std"] > 0
-        ):  # every beam is cast along a slightly different direction
-            ang = ang + g["angle_std"] * torch.randn(
-                ang.shape, generator=self.generator, dtype=self.dtype, device=dev
+        # A CPU behaviour can read the last scan after its carrier has moved.
+        extra = {"_scan_state": st[:, :3].view(*shape[:-1], 3)}
+        jitter = None
+        if g["angle_std"] > 0:
+            jitter = g["angle_std"] * torch.randn(
+                (st.shape[0], K), generator=self.generator, dtype=self.dtype, device=dev
             )
-        D = torch.stack((torch.cos(ang), torch.sin(ang)), -1)  # (Q, K, 2)
+            extra["_angle_jitter"] = jitter.view(shape)
+        Og, D = _lidar_rays(g, st, jitter)
         best = torch.full(
             (bi.shape[0] * K,), float("inf"), dtype=self.dtype, device=dev
         )
@@ -1735,6 +1742,8 @@ class BatchEnv:
             torch.full((), rmax, dtype=self.dtype, device=dev),
         )
         if g["std"] > 0:
+            # Detection uses the hit before range noise, even for a noisy scan.
+            extra["_hit_ranges"] = best.view(shape)
             noise = (
                 torch.randn(
                     ranges.shape, generator=self.generator, dtype=self.dtype, device=dev
@@ -1743,7 +1752,6 @@ class BatchEnv:
             )
             ranges = torch.where(hit, ranges + noise, ranges)
         valid = hit & (ranges >= g["range_min"]) & (ranges <= rmax)
-        extra = {}
         if hit_obj is not None:
             target = hit_obj.view(-1, K)
             vxy = velocity_xy(self)  # (B, n_obj, 2)
@@ -2149,11 +2157,30 @@ class BatchEnv:
                 o._drive_velocity = drive[i, : o.vel_shape[0]].reshape(-1, 1)
             self.contact.sync_to(env, b)
         for g in self.sensor_groups:
+            state = g["_scan_state"][b]
+            jitter = g["_angle_jitter"][b] if "_angle_jitter" in g else None
+            origin, direction = _lidar_rays(g, state, jitter)
+            poses = state.double().cpu().numpy()
+            origins = origin.double().cpu().numpy()
+            directions = direction.double().cpu().numpy()
+            jitter = jitter.double().cpu().numpy() if jitter is not None else None
             r, v = g["ranges"][b].double().cpu().numpy(), g["valid"][b].cpu().numpy()
+            hits = (
+                g["_hit_ranges"][b].double().cpu().numpy() if "_hit_ranges" in g else r
+            )
             for k, (i, pos) in enumerate(zip(g["obj"].tolist(), g["pos"], strict=True)):
                 sensor = env.objects[i].sensors[pos]
                 sensor.range_data[:] = r[k]
                 sensor.valid[:] = v[k]
+                # A later place() can overwrite CPU tensor views in place.
+                sensor._hit_ranges = hits[k].copy()
+                sensor._record_batch_rays(
+                    poses[k, :, None].copy(),
+                    origins[k],
+                    poses[k, 2] + sensor.offset[2, 0],
+                    directions[k],
+                    None if jitter is None else jitter[k],
+                )
                 if g["has_velocity"]:
                     sensor.velocity[:] = g["velocity"][b, k].double().cpu().numpy().T
                 if g["kind"] == "fmcw_lidar2d":

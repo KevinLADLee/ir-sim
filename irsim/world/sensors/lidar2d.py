@@ -255,16 +255,23 @@ class Lidar2D:
 
     def _apply_scan(self, scan) -> None:
         """Store this sensor's scan from the batched cast (see :meth:`step`)."""
-        self._state = scan.state
-        self.lidar_origin = np.array(
-            [[scan.origin[0]], [scan.origin[1]], [WrapToPi(scan.heading)]],
-            dtype=float,
-        )
-        self._cast_angles = self.angle_list
         self._store_ranges(scan.distance, np.isfinite(scan.distance))
-        self._rebuild_scan_geometry(scan.origin, scan.direction)
+        self._record_batch_rays(scan.state, scan.origin, scan.heading, scan.direction)
         if self.has_velocity:
             self._assign_velocities(scan.target, scan.objects)
+
+    def _record_batch_rays(
+        self, state, origin, heading, directions, jitter=None
+    ) -> None:
+        """Record the carrier pose and actual beams of a CPU or tensor batch scan."""
+        self._state = state
+        self.lidar_origin = np.array(
+            [[origin[0]], [origin[1]], [WrapToPi(heading)]], dtype=float
+        )
+        self._cast_angles = (
+            self.angle_list if jitter is None else self.angle_list + jitter
+        )
+        self._rebuild_scan_geometry(origin, directions)
 
     def _store_ranges(self, ranges: np.ndarray, hits: np.ndarray) -> None:
         """Add range noise to the hits, then set ``valid`` and ``range_data``."""
