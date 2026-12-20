@@ -154,3 +154,38 @@ def test_broadcast_from_another_world_in_the_same_batch(worlds, field):
     expected = values[0].clone()
     update([0, 1, 2], values[0], env_index=[1, 2, 3])
     assert torch.equal(values, expected[None].expand_as(values))
+
+
+@pytest.mark.parametrize("method", ["set_goal", "place"])
+def test_four_component_state_as_goal(worlds, method):
+    _, batch = worlds
+    poses = batch.state.clone()
+    poses[..., 0] += 1
+    poses[..., 2:] = poses.new_tensor([0.5, 0.25])
+    mask = torch.zeros_like(batch.stop)
+    mask[1, 2] = True
+    previous = batch.goals.clone()
+
+    if method == "set_goal":
+        batch.set_goal([2], poses[1, 2:3], env_index=[1], init=True)
+        batch.reset()
+    else:
+        batch.place(mask, poses, goal=poses)
+
+    assert torch.equal(batch.goals[1, 2, 0], poses[1, 2, :3])
+    assert batch.goal_dim[1, 2] == 3
+    assert batch.n_goals[1, 2] == 1
+    assert torch.equal(batch.goals[~mask], previous[~mask])
+
+
+def test_place_can_use_stop_flags_as_its_mask(worlds):
+    _, batch = worlds
+    batch.stop[1, 2] = batch.arrive[1, 2] = batch.collision[1, 2] = True
+    goal = batch.state[..., :3].clone()
+    goal[..., 0] += 1
+    batch.place(batch.stop, batch.state, goal=goal)
+
+    assert not batch.stop[1, 2]
+    assert not batch.arrive[1, 2]
+    assert not batch.collision[1, 2]
+    assert torch.equal(batch.goals[1, 2, 0], goal[1, 2])

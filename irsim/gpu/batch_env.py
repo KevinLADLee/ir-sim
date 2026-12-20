@@ -1442,6 +1442,7 @@ class BatchEnv:
         """Give each selected object one goal, replacing its remaining waypoints.
 
         ``goal`` has shape ``(n, d)`` or ``(E, n, d)`` as in :meth:`set_state`.
+        Only the first three components (x, y, heading) are used.
         ``init=True`` also updates the reset snapshot. Loops still use the
         original route and start pose.
         """
@@ -1451,7 +1452,8 @@ class BatchEnv:
 
     def _set_single_goal(self, selection: StateSelection, goal, *, init=False):
         """Write one goal. The waypoint count excludes any old goals in later slots."""
-        dim = min(3, goal.shape[-1])
+        goal = goal[..., :3]
+        dim = goal.shape[-1]
         selection.write(self.goals[:, :, 0], goal)
         self.goal_index = selection.fill(self.goal_index, 0)
         self.n_goals = selection.fill(self.n_goals, 1)
@@ -1466,6 +1468,7 @@ class BatchEnv:
         """Place the objects selected by ``mask (B, n_obj)`` at rest and clear their flags.
 
         ``state`` and the optional single ``goal`` have shape ``(B, n_obj, d)``.
+        Only the first three components of ``goal`` are used, as in :meth:`set_goal`.
         Omitting ``goal`` preserves the remaining waypoints.
 
         If every placed object is ``unobstructed``, only sensors on those

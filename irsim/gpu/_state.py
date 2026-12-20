@@ -54,4 +54,5 @@ class StateSelection:
             target[self.index] = value
             return target
         mask = self.mask[..., None] if target.ndim == 3 else self.mask
+        # The mask can be batch.stop itself. Later writes still need its original values.
         return target.masked_fill(mask, value)
