@@ -66,7 +66,7 @@ Choose a motion model for `kinematics`. The second component of an Ackermann com
 | Parameter | How to use it |
 | --- | --- |
 | `shape` | Specify a `circle` with `radius`, a `rectangle` with `length` and `width`, or a `polygon` or `linestring` with `vertices`. Use `compound` for multiple parts. |
-| `state`, `goal` | Set the starting and target poses as `[x, y, theta]`. Ackermann states also include the steering angle. |
+| `state`, `goal` | Set the starting and target poses as `[x, y, theta]`. Ackermann states also include the steering angle. When you pass a full state as a goal to `BatchEnv.set_goal()` or `BatchEnv.place()`, only `[x, y, theta]` is used. |
 | `goal_threshold` | A robot arrives when the goal error falls below this value (default 0.1). |
 | `arrive_mode` | `position` (default) checks distance in metres. `state` includes the wrapped heading error in radians when the goal specifies an angle. |
 | `behavior` | `dash` drives towards the goal. Without a behavior or command, a driven robot stays still. Pass your controller's command to `env.step(velocity)`, as in [RDA-planner](https://github.com/hanruihua/RDA-planner). |

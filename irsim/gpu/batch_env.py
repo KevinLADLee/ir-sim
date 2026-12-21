@@ -2048,28 +2048,33 @@ class BatchEnv:
 
     @torch.no_grad()
     def set_goal(self, obj_index, goal, env_index=None, init: bool = False):
-        """Give the objects ``obj_index (n,)`` the single goal ``goal (n, d)`` / ``(E, n, d)``."""
+        """Give the objects ``obj_index (n,)`` the single goal ``goal (n, d)`` / ``(E, n, d)``.
+
+        A full state used as a goal contributes only its x, y and heading.
+        """
         o = torch.as_tensor(obj_index, device=self.device).reshape(-1)
         e = (
             torch.arange(self.B, device=self.device)
             if env_index is None
             else torch.as_tensor(env_index, device=self.device).reshape(-1)
         )
-        g = torch.as_tensor(goal, dtype=self.dtype, device=self.device)
+        g = torch.as_tensor(goal, dtype=self.dtype, device=self.device)[..., :3]
         g = g[None].expand(e.shape[0], -1, -1) if g.dim() == 2 else g
-        self.goals[e[:, None], o[None], 0, : g.shape[-1]] = g
+        gd = g.shape[-1]
+        self.goals[e[:, None], o[None], 0, :gd] = g
         self.goal_index[e[:, None], o[None]] = 0
         self.n_goals[e[:, None], o[None]] = 1
-        self.goal_dim[e[:, None], o[None]] = min(3, g.shape[-1])
+        self.goal_dim[e[:, None], o[None]] = gd
         if init:
-            self._goals0[e[:, None], o[None], 0, : g.shape[-1]] = g
+            self._goals0[e[:, None], o[None], 0, :gd] = g
             self._n_goals0[e[:, None], o[None]] = 1
-            self._goal_dim0[e[:, None], o[None]] = min(3, g.shape[-1])
+            self._goal_dim0[e[:, None], o[None]] = gd
 
     @torch.no_grad()
     def place(self, mask, state, goal=None):
         """Put the objects that ``mask (B, n_obj)`` selects at ``state (B, n_obj, d)``, at rest and with their
         flags cleared, and give them the single goal ``goal (B, n_obj, d)`` if one is passed.
+        As in :meth:`set_goal`, only the first three components of a full state are used for the goal.
 
         Unlike :meth:`set_state` the selection is free in every world, which is what the episode resets of a
         learning task need. The sensors mounted on the placed objects are cast again; if other sensors can see a
@@ -2093,7 +2098,7 @@ class BatchEnv:
             self.collision & ~mask,
         )
         if goal is not None:
-            g = torch.as_tensor(goal, dtype=self.dtype, device=self.device)
+            g = torch.as_tensor(goal, dtype=self.dtype, device=self.device)[..., :3]
             gd = g.shape[-1]
             self.goals[:, :, 0, :gd] = torch.where(
                 mask[..., None], g, self.goals[:, :, 0, :gd]
@@ -2105,7 +2110,7 @@ class BatchEnv:
                 mask, torch.ones_like(self.n_goals), self.n_goals
             )
             self.goal_dim = torch.where(
-                mask, torch.full_like(self.goal_dim, min(3, gd)), self.goal_dim
+                mask, torch.full_like(self.goal_dim, gd), self.goal_dim
             )
         static_moved = bool((mask & self.static[None]).any())
         self._static_dirty = self._static_dirty or static_moved
