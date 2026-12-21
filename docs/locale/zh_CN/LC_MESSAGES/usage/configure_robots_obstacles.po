@@ -148,8 +148,8 @@ msgid "`state`, `goal`"
 msgstr "`state`、`goal`"
 
 #: ../../source/usage/configure_robots_obstacles.md:47
-msgid "Set the starting and target poses as `[x, y, theta]`. Ackermann states also include the steering angle."
-msgstr "用 `[x, y, theta]` 指定初始位姿和目标位姿。阿克曼状态还包含转向角。"
+msgid "Set the starting and target poses as `[x, y, theta]`. Ackermann states also include the steering angle. When you pass a full state as a goal to `BatchEnv.set_goal()` or `BatchEnv.place()`, only `[x, y, theta]` is used."
+msgstr "用 `[x, y, theta]` 指定初始位姿和目标位姿。阿克曼状态还包含转向角。将完整状态作为目标传给 `BatchEnv.set_goal()` 或 `BatchEnv.place()` 时，只使用 `[x, y, theta]`。"
 
 #: ../../source/usage/configure_robots_obstacles.md:47
 msgid "`goal_threshold`"
