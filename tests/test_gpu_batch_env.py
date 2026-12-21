@@ -10,7 +10,7 @@ import pytest
 torch = pytest.importorskip("torch")
 
 import irsim  # noqa: E402
-from irsim.gpu import BatchEnv  # noqa: E402
+from irsim.gpu import BatchEnv, spec_from_env  # noqa: E402
 
 MIXED = """
 world: {height: 20, width: 20, step_time: 0.1, collision_mode: stop}
@@ -551,6 +551,60 @@ def test_a_different_scene_in_every_world(tmp_path):
     # the scenes really differ
     assert not torch.allclose(genv.state[0], genv.state[1])
     assert not torch.allclose(genv.lidar[0], genv.lidar[2])
+
+
+def test_batch_requires_a_scene():
+    with pytest.raises(ValueError, match="at least one scene"):
+        BatchEnv.from_envs([], device="cpu")
+
+
+@pytest.mark.parametrize("num_envs", [0, -2, 1.5, True, np.nan, np.inf])
+def test_invalid_num_envs(tmp_path, num_envs):
+    env = _make(tmp_path, MIXED)
+    with pytest.raises(ValueError, match="num_envs"):
+        env.to_gpu(num_envs=num_envs, device="cpu")
+
+
+def test_batch_scene_count(tmp_path):
+    spec = spec_from_env(_make(tmp_path, MIXED))
+    with pytest.raises(ValueError, match="multiple of the number of scenes"):
+        BatchEnv([spec, spec], num_envs=3, device="cpu")
+
+
+@pytest.mark.parametrize("device", _devices())
+def test_batch_sensor_metadata(tmp_path, device):
+    env = _make(tmp_path, CROWD)
+    first, other = spec_from_env(env), spec_from_env(env)
+    first["sensors"][0]["calibration"] = np.array([1, 2])
+    other["sensors"][0]["calibration"] = np.array([3, 4])
+    other["sensors"][0]["offset"] = other["sensors"][0]["offset"] + 1e-13
+
+    batch = BatchEnv([first, other], num_envs=np.int64(4), device=device)
+    assert batch.B == 4
+    assert len(batch.sensor_groups) == 1
+    assert batch.sensor_groups[0]["obj"].tolist() == list(range(12))
+    assert torch.equal(batch.lidar[0], batch.lidar[1])
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("obj", 1), ("pos", 1), ("number", 31), ("offset", [0.1, 0, 0.200000001])],
+)
+def test_batch_sensor_mismatch(tmp_path, field, value):
+    env = _make(tmp_path, MIXED)
+    first, other = spec_from_env(env), spec_from_env(env)
+    other["sensors"][0][field] = value
+    with pytest.raises(ValueError, match="scene 1 differs from scene 0 in its sensors"):
+        BatchEnv([first, other], device="cpu")
+
+
+@pytest.mark.parametrize("field", ["pos", "number"])
+def test_batch_sensor_missing_field(tmp_path, field):
+    env = _make(tmp_path, MIXED)
+    first, other = spec_from_env(env), spec_from_env(env)
+    del other["sensors"][0][field]
+    with pytest.raises(ValueError, match=f"scene 1.*{field}"):
+        BatchEnv([first, other], device="cpu")
 
 
 def test_scenes_with_different_objects_are_refused(tmp_path):
