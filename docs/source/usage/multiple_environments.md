@@ -20,6 +20,8 @@ print(f"Env1 robots: {env1.robot_number}")
 print(f"Env2 robots: {env2.robot_number}")
 ```
 
+For batched simulation, `BatchEnv.from_envs()` needs at least one scene. By default it creates one world per scene. If you specify `num_envs`, use a positive multiple of the scene count. Scenes must have the same sensors in the same slots on the same objects, with matching scan settings. Extra sensor metadata in a scene specification does not affect this check.
+
 ## Isolated Parameters
 
 Each environment has completely separate parameter instances:
