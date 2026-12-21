@@ -244,6 +244,8 @@ This works for both `omni` and `diff` kinematics; non-`linestring` obstacles con
 
 While `behavior` controls individual object movement, **`group_behavior`** enables coordinated behavior for all objects within the same group. Group behavior computes actions for all members in a single step, making it more efficient than individual behaviors for coordinated scenarios.
 
+In `BatchEnv.step()`, an explicit action takes priority over the object's behavior. Negative entries in `action_index` count from the end of the full object list, including obstacles. If you delete a member before converting the environment, group behaviors running on the CPU still assign each remaining member its own action.
+
 ### Behavior vs Group Behavior
 
 | Feature | `behavior` | `group_behavior` |

@@ -10,7 +10,7 @@ import pytest
 torch = pytest.importorskip("torch")
 
 import irsim  # noqa: E402
-from irsim.gpu import BatchEnv  # noqa: E402
+from irsim.gpu import BatchEnv, spec_from_env  # noqa: E402
 
 MIXED = """
 world: {height: 20, width: 20, step_time: 0.1, collision_mode: stop}
@@ -1017,6 +1017,72 @@ obstacle:
   - shape: {name: circle, radius: 0.7}
     state: [7.2, 6.8, 0]
 """
+
+
+@pytest.mark.parametrize("device", _devices())
+@pytest.mark.parametrize("update", ["sequential", "synchronous"])
+@pytest.mark.parametrize("behavior", ["rvo", "sfm", "fallback"])
+def test_negative_action_index_overrides_behavior(
+    tmp_path, monkeypatch, device, update, behavior
+):
+    from irsim.lib.behavior.behavior_registry import behaviors_map
+
+    def fallback(**kwargs):
+        return np.array([[0.75], [0.0]])
+
+    monkeypatch.setitem(behaviors_map, ("omni", "fallback"), fallback)
+    env = _make(tmp_path, KEEP_AWAY.replace("gpu_test_keep_away, gain: 0.8", behavior))
+    batch = env.to_gpu(device=device, reactive_update=update, cpu_behaviors=True)
+    # The last object is an obstacle, so -2 selects the last robot.
+    batch.step([[0, 0.5]], action_index=[-2])
+    assert batch.velocity[0, 3, :2].tolist() == [0, 0.5]
+
+
+def test_action_index_out_of_bounds(tmp_path):
+    batch = _make(tmp_path, MIXED).to_gpu(device="cpu")
+    for index in (-batch.n_obj - 1, batch.n_obj):
+        with pytest.raises(IndexError):
+            batch.step([[0, 0]], action_index=[index])
+
+
+@pytest.fixture
+def slot_group_scene(monkeypatch):
+    from irsim.lib.behavior.behavior_registry import group_behaviors_map
+
+    def slots(members, **kwargs):
+        return [np.array([[i / 4], [0.0]]) for i, _ in enumerate(members, 1)]
+
+    monkeypatch.setitem(group_behaviors_map, ("omni", "slots"), slots)
+    return KEEP_AWAY.replace(
+        "behavior: {name: gpu_test_keep_away, gain: 0.8}",
+        "group_behavior: {name: slots}",
+    )
+
+
+@pytest.mark.parametrize("device", _devices())
+def test_cpu_group_actions_after_member_deletion(tmp_path, slot_group_scene, device):
+    envs = [_make(tmp_path, slot_group_scene) for _ in range(2)]
+    for slot, env in enumerate(envs):
+        env.delete_object(env.robot_list[slot].id)
+
+    # The same live indices refer to different group members in the two worlds.
+    batch = BatchEnv.from_envs(envs, cpu_behaviors=True, device=device)
+    for env in envs:
+        env.step()
+    expected = [[o.velocity[0, 0] for o in env.robot_list] for env in envs]
+    assert expected == [[0.5, 0.75, 1], [0.25, 0.75, 1]]
+    batch.step()
+    assert batch.velocity[:, :3, 0].tolist() == expected
+
+
+@pytest.mark.parametrize("device", _devices())
+def test_explicit_group_order_in_short_spec(tmp_path, slot_group_scene, device):
+    env = _make(tmp_path, slot_group_scene)
+    spec = spec_from_env(env, cpu_behaviors=True)
+    spec["groups"][0]["members"] = [3, 1]
+    batch = BatchEnv(spec, cpu_envs=[env], device=device)
+    batch.step()
+    assert batch.velocity[0, :4, 0].tolist() == [0, 0.5, 0, 0.25]
 
 
 def _trajectory(make, steps):

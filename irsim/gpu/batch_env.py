@@ -1060,7 +1060,7 @@ class BatchEnv:
         ``action``: ``None`` (every object follows its behaviour; an object without one stays put) or the
         commanded velocities ``(n, d)`` / ``(B, n, d)`` of the objects ``action_index`` (default: the robots, in
         order), in the format of the object's kinematics (``d`` up to 3; missing components are 0). Objects that
-        receive no action follow their behaviour.
+        receive no action follow their behaviour. Negative indices count from the end of the object list.
         """
         B = self.B
         self._renew_goals(~self.static[None] & ~self.stop)
@@ -1083,11 +1083,10 @@ class BatchEnv:
             )
             if a.dim() == 2:
                 a = a[None].expand(B, -1, -1)
-            idx = (
-                self.robot_index
-                if action_index is None
-                else torch.as_tensor(action_index, device=self.device)
-            )
+            idx = self.robot_index
+            if action_index is not None:
+                # Match reactive_obj's nonnegative indices and keep PyTorch's bounds checks.
+                idx = self._arange_o[torch.as_tensor(action_index, device=self.device)]
             full = torch.zeros(B, idx.shape[0], 3, dtype=self.dtype, device=self.device)
             full[..., : a.shape[-1]] = a
             cmd[:, idx] = full
@@ -1194,10 +1193,21 @@ class BatchEnv:
         CPU environment, from the state at the start of the step, as ``EnvBase._assign_group_action``."""
         for b in range(self.B):
             env = self._cpu_sync(b)
+            position = None
             for g in self.cpu_groups:
-                actions = env._object_groups[g["group"]].gen_group_vel()
-                for i, a in zip(g["members"], actions, strict=False):
-                    if a is None:
+                group = env._object_groups[g["group"]]
+                members = g["members"]
+                if len(group.members) > len(members):
+                    # A deleted object still has a slot in the native group's actions.
+                    if position is None:
+                        position = {id(obj): i for i, obj in enumerate(env.objects)}
+                    slots = [position.get(id(member)) for member in group.members]
+                    # Respect custom specs that select or reorder members.
+                    if [i for i in slots if i is not None] == list(members):
+                        members = slots
+                actions = group.gen_group_vel()
+                for i, a in zip(members, actions, strict=False):
+                    if i is None or a is None:
                         continue
                     v = np.asarray(a, float).ravel()[:3]
                     cmd[b, i] = 0
