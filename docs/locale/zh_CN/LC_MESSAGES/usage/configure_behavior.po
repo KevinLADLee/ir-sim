@@ -364,6 +364,10 @@ msgstr ""
 "有对象的行为。群组行为在单步计算中为所有成员生成动作，比逐个计算个体行为更高"
 "效。"
 
+#: ../../source/usage/configure_behavior.md:247
+msgid "In `BatchEnv.step()`, an explicit action takes priority over the object's behavior. Negative entries in `action_index` count from the end of the full object list, including obstacles. If you delete a member before converting the environment, group behaviors running on the CPU still assign each remaining member its own action."
+msgstr "在 `BatchEnv.step()` 中，显式传入的动作优先于对象自身的行为。`action_index` 中的负索引从包含障碍物在内的完整对象列表末尾算起。若在转换环境前删除了群组成员，在 CPU 上运行的群组行为仍会将各自的动作分配给其余成员。"
+
 #: ../../source/usage/configure_behavior.md:251
 msgid "Behavior vs Group Behavior"
 msgstr "行为与群组行为对比"
