@@ -76,6 +76,7 @@ from __future__ import annotations
 
 import math
 from collections import deque
+from functools import partial
 
 import numpy as np
 import torch
@@ -467,6 +468,17 @@ def _wrap(theta):
     return torch.remainder(theta + math.pi, 2 * math.pi) - math.pi
 
 
+def _lidar_rays(group, state, jitter):
+    """Use the same device precision for casting and for restoring the scan on the CPU."""
+    c, s = torch.cos(state[:, 2]), torch.sin(state[:, 2])
+    x, y, yaw = group["offset"][:3].unbind()
+    origin = torch.stack((state[:, 0] + x * c - y * s, state[:, 1] + x * s + y * c), -1)
+    angles = (state[:, 2] + yaw)[:, None] + group["angles"][None]
+    if jitter is not None:
+        angles = angles + jitter
+    return origin, torch.stack((torch.cos(angles), torch.sin(angles)), -1)
+
+
 def _ray_segments(origin, D, A, Bv, maxr):
     """Rays ``origin``, ``D`` against segments ``A``, ``Bv`` (broadcast together) -> distances, ``inf`` where missed;
     port of ``lidar_batch._pair_segment_distances`` (collinear overlaps as in the caster)."""
@@ -663,6 +675,10 @@ class BatchEnv:
         self.obj_radius, self.centroid_local = t(pw("obj_radius")), t(pw("centroid"))
         is_robot = np.asarray(spec["robot"], bool)
         is_line = np.asarray(spec["linestring"], bool)
+        self._walls = None
+        visible = ~np.asarray(spec["unobstructed"], bool)
+        if dtype == torch.float32 and (is_line & visible).any():
+            self._walls = is_line.copy(), visible
 
         def reads(roles, own, among=None):
             """``(len(own), n_obj)``: the objects each of ``own`` reads - the ones ``roles`` (0 all, 1 robot,
@@ -981,14 +997,10 @@ class BatchEnv:
         if self.seg_obj.numel():
             if static or not hasattr(self, "sseg_a"):
                 idx = torch.nonzero(self.seg_static).flatten()
-                self.sseg_a = self._transform(
-                    self.seg_obj[idx], self.seg_a_local[:, idx]
-                )
-                self.sseg_b = self._transform(
-                    self.seg_obj[idx], self.seg_b_local[:, idx]
-                )
-                self.sseg_box = self._boxes(self.sseg_a, self.sseg_b)
                 self.sseg_owner = self.seg_obj[idx]
+                self.sseg_a = self._transform(self.sseg_owner, self.seg_a_local[:, idx])
+                self.sseg_b = self._transform(self.sseg_owner, self.seg_b_local[:, idx])
+                self.sseg_box = self._boxes(self.sseg_a, self.sseg_b)
             idx = torch.nonzero(self.seg_moving).flatten()
             self.mseg_owner = self.seg_obj[idx]
             self.mseg_a = self._transform(self.mseg_owner, self.seg_a_local[:, idx])
@@ -1208,6 +1220,8 @@ class BatchEnv:
         """Move the objects one after another, as ``EnvBase._objects_step`` does: a reactive object sees the
         objects before it in the list where this step has put them (with their new velocity) and the objects
         after it where they were. Objects that do not read the others are moved together."""
+        # CPU fallback sees partially updated poses but still has the previous scan.
+        self._scan_current = False
         is_reactive = torch.zeros(self.n_obj, dtype=torch.bool, device=self.device)
         is_reactive[reactive] = True
         others = active & ~is_reactive[None]
@@ -1654,6 +1668,7 @@ class BatchEnv:
         for g in self.sensor_groups:
             g["ranges"], g["valid"], extra = self._cast(g)
             g.update(extra)
+        self._scan_current = True
 
     def _cast(self, g, pairs=None):
         """Scan of the sensors of group ``g`` -> ``(ranges (B, S, K), valid (B, S, K))``; with
@@ -1668,104 +1683,54 @@ class BatchEnv:
             bi, obj = pairs[0], g["obj"][pairs[1]]
             shape = (bi.shape[0], K)
         st = self.state[bi, obj]
-        c, s = torch.cos(st[:, 2]), torch.sin(st[:, 2])
-        off = g["offset"]
-        Og = torch.stack(
-            (st[:, 0] + off[0] * c - off[1] * s, st[:, 1] + off[0] * s + off[1] * c), -1
+        # A CPU behaviour can read the last scan after its carrier has moved.
+        extra = {"_scan_state": st[:, :3].view(*shape[:-1], 3)}
+
+        randn = partial(
+            torch.randn, generator=self.generator, dtype=self.dtype, device=dev
         )
-        ang = (st[:, 2] + off[2])[:, None] + g["angles"][None]
-        if (
-            g["angle_std"] > 0
-        ):  # every beam is cast along a slightly different direction
-            ang = ang + g["angle_std"] * torch.randn(
-                ang.shape, generator=self.generator, dtype=self.dtype, device=dev
-            )
-        D = torch.stack((torch.cos(ang), torch.sin(ang)), -1)  # (Q, K, 2)
-        best = torch.full(
-            (bi.shape[0] * K,), float("inf"), dtype=self.dtype, device=dev
-        )
+        jitter = None
+        if g["angle_std"] > 0:
+            jitter = g["angle_std"] * randn((st.shape[0], K))
+            extra["_angle_jitter"] = jitter.view(shape)
+        Og, D = _lidar_rays(g, st, jitter)
+        best = st.new_full((bi.numel() * K,), float("inf"))
         # the object every beam ends on, only for sensors that report its velocity
         fmcw = g["kind"] == "fmcw_lidar2d"
-        hit_obj = (
-            torch.full((bi.shape[0] * K,), -1, dtype=torch.long, device=dev)
-            if (g["has_velocity"] or fmcw)
-            else None
-        )
+        hit_obj = None
+        if g["has_velocity"] or fmcw:
+            hit_obj = torch.full_like(best, -1, dtype=torch.long)
         if self.seg_obj.numel():
-            if self.sseg_a.shape[1]:
+            for static in (True, False):
                 self._cast_segments(
-                    bi,
-                    Og,
-                    D,
-                    best,
-                    K,
-                    rmax,
-                    self.sseg_a,
-                    self.sseg_b,
-                    self.sseg_box,
-                    None,
-                    obj,
-                    hit_obj,
-                    self.sseg_owner,
-                )
-            if self.mseg_a.shape[1]:
-                self._cast_segments(
-                    bi,
-                    Og,
-                    D,
-                    best,
-                    K,
-                    rmax,
-                    self.mseg_a,
-                    self.mseg_b,
-                    self.mseg_box,
-                    self.mseg_owner,
-                    obj,
-                    hit_obj,
-                    self.mseg_owner,
+                    bi, Og, D, best, K, rmax, obj, hit_obj, static=static
                 )
         if self.C and bool(self.cir_visible.any()):
             self._cast_circles(bi, Og, D, best, K, rmax, obj, hit_obj)
         if self.map is not None and self.map["seen"]:
             self._cast_map(bi, Og, D, best, K, rmax, hit_obj)
-        hit = torch.isfinite(best).view(shape)
-        ranges = torch.where(
-            hit,
-            best.view(shape),
-            torch.full((), rmax, dtype=self.dtype, device=dev),
-        )
+        best = best.view(shape)
+        hit = torch.isfinite(best)
+        ranges = torch.where(hit, best, best.new_full((), rmax))
         if g["std"] > 0:
-            noise = (
-                torch.randn(
-                    ranges.shape, generator=self.generator, dtype=self.dtype, device=dev
-                )
-                * g["std"]
-            )
-            ranges = torch.where(hit, ranges + noise, ranges)
+            # Detection uses the hit before range noise, even for a noisy scan.
+            extra["_hit_ranges"] = best
+            noisy = ranges + randn(ranges.shape) * g["std"]
+            ranges = torch.where(hit, noisy, ranges)
         valid = hit & (ranges >= g["range_min"]) & (ranges <= rmax)
-        extra = {}
         if hit_obj is not None:
             target = hit_obj.view(-1, K)
             vxy = velocity_xy(self)  # (B, n_obj, 2)
             tv = vxy[bi[:, None].expand(-1, K), target.clamp(min=0)]
             tv = torch.where((target >= 0)[..., None], tv, torch.zeros_like(tv))
-            if g[
-                "has_velocity"
-            ]:  # Lidar2D._assign_velocities: the velocity of the object a beam ends on
+            if g["has_velocity"]:  # Lidar2D._assign_velocities
                 extra["velocity"] = tv.view(*shape, 2)
             if fmcw:  # FMCWLidar2D: that velocity along the beam, relative to the sensor unless compensated
                 rel = tv if g["motion_compensate"] else tv - vxy[bi, obj][:, None]
                 radial = (rel * D).sum(-1).view(shape)
                 if g["velocity_std"] > 0:
-                    radial = radial + g["velocity_std"] * torch.randn(
-                        radial.shape,
-                        generator=self.generator,
-                        dtype=self.dtype,
-                        device=dev,
-                    )
-                extra["radial_velocity"] = torch.where(
-                    valid, radial, torch.zeros_like(radial)
-                )
+                    radial = radial + g["velocity_std"] * randn(radial.shape)
+                extra["radial_velocity"] = radial.masked_fill(~valid, 0)
         return torch.clamp(ranges, min=g["range_min"], max=rmax), valid, extra
 
     def _cast_map(self, bi, Og, D, best, K, rmax, hit_obj=None):
@@ -1829,28 +1794,19 @@ class BatchEnv:
         best.scatter_reduce_(
             0, idx.reshape(-1), t.reshape(-1), reduce="amin", include_self=True
         )
-        if (
-            hit_obj is not None
-        ):  # the candidates that are now the nearest return of their beam
+        if hit_obj is not None:  # keep the owner of the nearest return
             win = torch.isfinite(t) & (t == best[idx])
             hit_obj[idx[win]] = owner[:, None].expand(-1, K)[win]
 
-    def _cast_segments(
-        self,
-        bi,
-        Og,
-        D,
-        best,
-        K,
-        rmax,
-        seg_a,
-        seg_b,
-        box,
-        owner,
-        obj,
-        hit_obj=None,
-        seg_owner=None,
-    ):
+    def _cast_segments(self, bi, Og, D, best, K, rmax, obj, hit_obj, *, static):
+        if static:
+            seg_a, seg_b = self.sseg_a, self.sseg_b
+            box, owner = self.sseg_box, self.sseg_owner
+        else:
+            seg_a, seg_b = self.mseg_a, self.mseg_b
+            box, owner = self.mseg_box, self.mseg_owner
+        if not seg_a.shape[1]:
+            return
         ox, oy = Og[:, 0:1], Og[:, 1:2]
         bx = box[bi]  # (Q, G, 4)
         near = (
@@ -1859,7 +1815,7 @@ class BatchEnv:
             & (bx[..., 2] <= oy + rmax)
             & (bx[..., 3] >= oy - rmax)
         )
-        if owner is not None:  # a sensor does not see its own body
+        if not static:  # a sensor does not see its own moving body
             near = near & (owner[None] != obj[:, None])
         qi, gi = torch.nonzero(near, as_tuple=True)
         block = max(1, self.chunk_elements // K)
@@ -1873,9 +1829,7 @@ class BatchEnv:
                 seg_b[w, gseg][:, None],
                 rmax,
             )
-            self._fold(
-                best, q, t, K, hit_obj, None if hit_obj is None else seg_owner[gseg]
-            )
+            self._fold(best, q, t, K, hit_obj, None if hit_obj is None else owner[gseg])
 
     def _cast_circles(self, bi, Og, D, best, K, rmax, obj, hit_obj=None):
         M, dev = self.M, self.device
@@ -2148,12 +2102,33 @@ class BatchEnv:
             for i, o in enumerate(env.objects):
                 o._drive_velocity = drive[i, : o.vel_shape[0]].reshape(-1, 1)
             self.contact.sync_to(env, b)
+        walls = self._walls if self._scan_current else None
         for g in self.sensor_groups:
+            state = g["_scan_state"][b]
+            jitter = g["_angle_jitter"][b] if "_angle_jitter" in g else None
+            origin, direction = _lidar_rays(g, state, jitter)
+            poses, origins, directions = (
+                t.double().cpu().numpy() for t in (state, origin, direction)
+            )
+            jitter = jitter.double().cpu().numpy() if jitter is not None else None
             r, v = g["ranges"][b].double().cpu().numpy(), g["valid"][b].cpu().numpy()
+            hits = (
+                g["_hit_ranges"][b].double().cpu().numpy() if "_hit_ranges" in g else r
+            )
             for k, (i, pos) in enumerate(zip(g["obj"].tolist(), g["pos"], strict=True)):
                 sensor = env.objects[i].sensors[pos]
                 sensor.range_data[:] = r[k]
                 sensor.valid[:] = v[k]
+                # A later place() can overwrite CPU tensor views in place.
+                sensor._hit_ranges = hits[k].copy()
+                sensor._record_batch_rays(
+                    poses[k, :, None].copy(),
+                    origins[k],
+                    poses[k, 2] + sensor.offset[2, 0],
+                    directions[k],
+                    None if jitter is None else jitter[k],
+                    walls=(i, *walls) if walls else None,
+                )
                 if g["has_velocity"]:
                     sensor.velocity[:] = g["velocity"][b, k].double().cpu().numpy().T
                 if g["kind"] == "fmcw_lidar2d":

@@ -11,7 +11,7 @@ from mpl_toolkits.mplot3d.art3d import Line3DCollection
 from shapely import MultiLineString
 
 from irsim.config import palette_param
-from irsim.lib.algorithm.ray_casting_2d import cast_rays
+from irsim.lib.algorithm import ray_casting_2d
 from irsim.util.random import rng
 from irsim.util.util import (
     ClipTo2Pi,
@@ -242,7 +242,7 @@ class Lidar2D:
         lidar_geometry = self._world_geometry(state)
         detected_objects = self._get_detected_objects(lidar_geometry)
 
-        ranges, hit_object_indices, origin, directions = cast_rays(
+        ranges, hit_object_indices, origin, directions = ray_casting_2d.cast_rays(
             lidar_geometry,
             detected_objects,
             self.range_max,
@@ -255,16 +255,23 @@ class Lidar2D:
 
     def _apply_scan(self, scan) -> None:
         """Store this sensor's scan from the batched cast (see :meth:`step`)."""
-        self._state = scan.state
-        self.lidar_origin = np.array(
-            [[scan.origin[0]], [scan.origin[1]], [WrapToPi(scan.heading)]],
-            dtype=float,
-        )
-        self._cast_angles = self.angle_list
         self._store_ranges(scan.distance, np.isfinite(scan.distance))
-        self._rebuild_scan_geometry(scan.origin, scan.direction)
+        self._record_batch_rays(scan.state, scan.origin, scan.heading, scan.direction)
         if self.has_velocity:
             self._assign_velocities(scan.target, scan.objects)
+
+    def _record_batch_rays(
+        self, state, origin, heading, directions, jitter=None, *, walls=None
+    ) -> None:
+        """Record the carrier pose and actual beams of a CPU or tensor batch scan."""
+        self._state = state
+        self.lidar_origin = np.array([*origin, WrapToPi(heading)], dtype=float)[:, None]
+        self._cast_angles = (
+            self.angle_list if jitter is None else self.angle_list + jitter
+        )
+        self._rebuild_scan_geometry(origin, directions)
+        if walls is not None:
+            self._wall_scene = (self._env_param.geometry_tree(), *walls)
 
     def _store_ranges(self, ranges: np.ndarray, hits: np.ndarray) -> None:
         """Add range noise to the hits, then set ``valid`` and ``range_data``."""
@@ -340,6 +347,8 @@ class Lidar2D:
         self._beam_directions = directions
         self._scan_origin = np.asarray(origin, dtype=float).reshape(2)
         self._scan_directions = directions
+        self._wall_scene = None
+        self._wall_cache = (None, None)
         self._geometry_cache = None
 
     def _scan_segments(self, *, nominal: bool = False) -> np.ndarray:
@@ -424,20 +433,83 @@ class Lidar2D:
         """
         if (
             self._hit_ranges is None
+            or self._scan_directions is None
             or detected_object._id == self.obj_id
             or detected_object.unobstructed
         ):
             return False
 
-        hits = self.valid
-        hit_points = (
-            self._scan_origin
-            + self._hit_ranges[hits, np.newaxis] * self._scan_directions[hits]
-        )
-        on_object = shapely.dwithin(
-            shapely.points(hit_points), detected_object.geometry, HIT_TOLERANCE
-        )
-        return bool(on_object.any())
+        # get_scan() exposes the writable valid mask.
+        mask, points = self._wall_cache
+        if mask is None or mask != self.valid.tobytes():
+            rays = self._scan_directions[self.valid]
+            ranges = self._hit_ranges[self.valid]
+            points = shapely.points(self._scan_origin + ranges[:, None] * rays)
+            if self._wall_scene is not None:
+                self._refine_wall_hits(self._wall_scene, points, rays, ranges)
+                self._wall_cache = self.valid.tobytes(), points
+        hits = shapely.dwithin(points, detected_object.geometry, HIT_TOLERANCE)
+        return bool(hits.any())
+
+    def _refine_wall_hits(self, scene, points, rays, ranges):
+        """Resolve rounded float32 endpoints once, using the geometry saved at sync."""
+        tree, carrier, walls, visible = scene
+        origin = self._scan_origin
+        # Scale only the search window. The final detection tolerance stays fixed.
+        eps = np.finfo(np.float32).eps
+        tol = 4 * eps * (abs(origin).max() + ranges)
+        i, j = tree.query(points, predicate="dwithin", distance=tol)
+        use = (j != carrier) & visible[j]
+        near_wall = np.zeros(len(points), dtype=bool)
+        near_wall[i[use & walls[j]]] = True
+        use &= near_wall[i]  # include other objects that may occlude the wall
+
+        i, j = i[use], j[use]
+        geoms = tree.geometries[j]
+        # An endpoint on its sole candidate needs no further intersection test.
+        exact = np.bincount(i)[i] == 1
+        if exact.any():
+            exact[exact] = shapely.dwithin(
+                points[i[exact]], geoms[exact], HIT_TOLERANCE
+            )
+            i, j, geoms = i[~exact], j[~exact], geoms[~exact]
+        if not i.size:
+            return
+
+        # The tree already checked the distance to each two-point segment.
+        # Use the reference cast for other shapes and ambiguous crossings.
+        on_segment = shapely.get_num_points(geoms) == 2
+        distance = np.full(len(i), np.inf)
+        if on_segment.any():
+            edges = shapely.get_coordinates(geoms[on_segment]).reshape(-1, 2, 2)
+            distance[on_segment], unsure = _batch_caster()._crossings(
+                origin, rays[i[on_segment]], self.range_max, edges[:, 0], edges[:, 1]
+            )
+            on_segment[on_segment] = ~unsure
+        fallback = ~on_segment
+        for obj in np.unique(j[fallback]):
+            pairs = np.flatnonzero((j == obj) & fallback)
+            q = i[pairs]
+            a, b = ray_casting_2d.boundary_segments(tree.geometries[obj])
+            t, hit = ray_casting_2d.cast_ray_segments(
+                origin, rays[q], a, b, self.range_max
+            )
+            distance[pairs] = np.where(hit >= 0, t, np.inf)
+            # A grazing ray may slide along the actual segment, never a different edge.
+            k = (hit >= 0) & (abs(t - ranges[q]) > tol[q])
+            if k.any():
+                segments = shapely.linestrings(np.stack((a[hit[k]], b[hit[k]]), axis=1))
+                on_segment[pairs[k]] = shapely.dwithin(
+                    points[q[k]], segments, tol[q[k]]
+                )
+
+        # Keep only the closest candidate within each beam's own neighborhood.
+        best = np.full(len(points), np.inf)
+        np.minimum.at(best, i, distance)
+        delta = abs(distance - ranges[i])
+        ok = (delta <= tol[i]) | (on_segment & (delta <= np.sqrt(eps) * ranges[i]))
+        q = i[ok & (distance == best[i])]
+        points[q] = shapely.points(origin + best[q, None] * rays[q])
 
     def get_points(self):
         """
