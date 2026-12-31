@@ -269,6 +269,48 @@ def test_float32_stays_close(tmp_path):
     _compare(env, genv, 150, actions=True, tol_state=5e-4, tol_scan=5e-3, flags=False)
 
 
+@pytest.mark.parametrize("device", _devices())
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+def test_set_goal_from_full_state(tmp_path, device, dtype):
+    batch = _make(tmp_path, MIXED).to_gpu(num_envs=2, device=device, dtype=dtype)
+    goal = batch.state[1, 1:2].clone()
+    goal[0, 3] = 0.25  # Ackermann steering is part of the state only.
+    expected = batch.goals.clone()
+    expected[1, 1, 0] = goal[0, :3]
+
+    batch.set_goal([1], goal, env_index=[1], init=True)
+    assert torch.equal(batch.goals, expected)
+    assert batch.goal_dim[1, 1] == 3
+
+    batch.set_goal([1], [[2.0, 3.0]], env_index=[1])
+    assert batch.goal_dim[1, 1] == 2
+    batch.reset([1])
+    assert torch.equal(batch.goals, expected)
+    assert batch.goal_dim[1, 1] == 3
+
+
+@pytest.mark.parametrize("device", _devices())
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+def test_place_with_full_state_goal(tmp_path, device, dtype):
+    env = _make(tmp_path, MIXED)
+    batch = env.to_gpu(num_envs=2, device=device, dtype=dtype)
+    reference = env.to_gpu(num_envs=2, device=device, dtype=dtype)
+    mask = torch.zeros_like(batch.stop)
+    mask[1, 1] = True
+    goal = batch.state.clone()
+    state = batch.state.clone()
+    state[1, 1, 0] += 1
+    state[1, 1, 3] = 0.25
+
+    batch.place(mask, state, goal=goal)
+    reference.place(mask, state, goal=goal[..., :3])
+    assert torch.equal(batch.state, state)
+    assert torch.equal(batch.goals, reference.goals)
+    assert torch.equal(batch.goal_dim, reference.goal_dim)
+    assert torch.equal(batch.lidar, reference.lidar)
+    assert not torch.equal(batch.lidar[0], batch.lidar[1])
+
+
 def test_reset_set_state_and_sync(tmp_path):
     env = _make(tmp_path, MIXED)
     genv = env.to_gpu(num_envs=4, device="cpu", dtype=torch.float64)
@@ -305,6 +347,217 @@ def test_reset_set_state_and_sync(tmp_path):
         env.objects[0]._velocity.ravel(), genv.velocity[2, 0, :2].numpy()
     )
     assert env.objects[0].arrive_flag == bool(genv.arrive[2, 0])
+
+
+@pytest.mark.parametrize("device", _devices())
+@pytest.mark.parametrize("kind", ["lidar2d", "fmcw_lidar2d"])
+def test_sync_lidar_occlusion(tmp_path, device, kind):
+    """Only world 1 has an obstacle in front of the original target."""
+    env = _make(
+        tmp_path,
+        f"""
+robot:
+  - kinematics: {{name: diff}}
+    state: [2, 2, 0]
+    sensors:
+      - {{name: {kind}, number: 1}}
+obstacle:
+  - number: 2
+    state: [[6, 2, 0], [4, 4, 0]]
+    shape: {{name: circle, radius: 0.5}}
+""",
+    )
+    robot, far, near = env.objects
+    robot.sensor_step()
+    assert robot.get_lidar_detected_objects() == [far]
+    batch = env.to_gpu(num_envs=2, device=device)
+    batch.set_state([2], [[4, 2, 0]], env_index=[1])
+    for b, target in [(1, near), (0, far)]:
+        batch.sync_to(env, b)
+        assert robot.get_lidar_detected_objects() == [target]
+
+
+@pytest.mark.parametrize("device", _devices())
+def test_sync_lidar_float32_direction(tmp_path, device):
+    """Rounding the beam heading differently can move the hit off a thin wall."""
+    env = _make(
+        tmp_path,
+        """
+world: {width: 20, height: 20}
+robot:
+  - kinematics: {name: diff}
+    state: [2, 10, -3]
+    sensors:
+      - {name: lidar2d, number: 1, offset: [0, 0, -2.3], range_max: 20}
+obstacle:
+  - shape: {name: linestring, vertices: [[8, 0], [8, 20]]}
+    state: [0, 0, 0]
+""",
+    )
+    env.to_gpu(device=device, dtype=torch.float32).sync_to(env)
+    assert env.robot.lidar_detect_object(env.obstacle_list[0])
+
+
+@pytest.mark.parametrize("device", _devices())
+@pytest.mark.parametrize("kind", ["lidar2d", "fmcw_lidar2d"])
+@pytest.mark.parametrize(("x", "heading"), [(62, 0), (64.900003, 1.5040801783846713)])
+def test_sync_lidar_float32_walls(tmp_path, device, kind, x, heading, monkeypatch):
+    """The rear wall rounds to the same x as the front wall, even on a grazing hit."""
+    env = _make(
+        tmp_path,
+        f"""
+world: {{width: 80, height: 20}}
+robot:
+  - kinematics: {{name: diff}}
+    state: [{x}, 10, {heading}]
+    sensors:
+      - {{name: {kind}, number: 1, noise: true, std: 0.1, angle_std: 0}}
+obstacle:
+  - shape: {{name: linestring, vertices: [[65.100007, 0], [65.100007, 20]]}}
+    state: [0, 0, 0]
+  - shape: {{name: linestring, vertices: [[65.100003, 0], [65.100003, 20]]}}
+    state: [0, 0, 0]
+""",
+    )
+    robot, rear, front = env.objects
+    robot.sensor_step()
+    assert robot.get_lidar_detected_objects() == [front]
+    batch = env.to_gpu(device=device, dtype=torch.float32, seed=17)
+    lidar = robot.lidar
+    rng = batch.generator.get_state()
+    with monkeypatch.context() as patch:
+        patch.setattr(lidar, "step", lambda *_: pytest.fail("CPU rescan"))
+        patch.setattr(batch, "_cast", lambda *_: pytest.fail("batch rescan"))
+        batch.sync_to(env)
+        assert robot.get_lidar_detected_objects() == [front]
+        patch.setattr(
+            lidar, "_refine_wall_hits", lambda *_: pytest.fail("repeat check")
+        )
+        assert robot.lidar_detect_object(front)
+        assert not robot.lidar_detect_object(rear)
+    np.testing.assert_array_equal(lidar.range_data, batch.lidar[0, 0].cpu().numpy())
+    assert torch.equal(rng, batch.generator.get_state())
+    lidar.valid[:] = False
+    assert not robot.lidar_detect_object(front)
+
+    # Moving the front wall after sync cannot reveal the rear wall in the old scan.
+    batch.sync_to(env)
+    front.set_state([0, 30, 0])
+    assert not robot.get_lidar_detected_objects()
+    robot.sensor_step()
+    assert robot.get_lidar_detected_objects() == [rear]
+
+
+@pytest.mark.parametrize("device", _devices())
+@pytest.mark.parametrize("range_min", [0, 4])
+def test_sync_lidar_wall_candidates_per_beam(tmp_path, device, range_min):
+    """The first beam grazes the near wall's end. Only the second hits that wall."""
+    env = _make(
+        tmp_path,
+        f"""
+world: {{width: 200, height: 20}}
+robot:
+  - kinematics: {{name: diff}}
+    state: [126, 10, 0.6]
+    sensors:
+      - {{name: lidar2d, number: 2, angle_range: 0.2, range_min: {range_min}}}
+obstacle:
+  - shape: {{name: linestring, vertices: [[131.1, 0], [131.1, 20]]}}
+    state: [0, 0, 0]
+  - shape: {{name: linestring, vertices: [[129.000007, 11.63891132], [129.000007, 20]]}}
+    state: [0, 0, 0]
+""",
+    )
+    robot, far, near = env.objects
+    robot.sensor_step()
+    expected = [far, near] if range_min == 0 else [far]
+    assert robot.get_lidar_detected_objects() == expected
+    batch = env.to_gpu(device=device, dtype=torch.float32)
+    batch.sync_to(env)
+    assert robot.get_lidar_detected_objects() == expected
+    valid = robot.lidar.get_scan()["valid"]
+    valid[1] = False
+    assert robot.get_lidar_detected_objects() == [far]
+    valid[1] = range_min == 0
+    assert robot.get_lidar_detected_objects() == expected
+    np.testing.assert_array_equal(
+        robot.lidar.range_data, batch.lidar[0, 0].cpu().numpy()
+    )
+
+
+@pytest.mark.parametrize("device", _devices())
+def test_sync_lidar_exact_wall_skips_recheck(tmp_path, device, monkeypatch):
+    """A single unambiguous wall needs no second intersection calculation."""
+    from irsim.lib.algorithm import ray_cast2d_batch, ray_casting_2d
+
+    env = _make(
+        tmp_path,
+        """
+robot:
+  - kinematics: {name: diff}
+    state: [2, 5, 0]
+    sensors:
+      - {name: lidar2d, number: 64, angle_range: 0.6}
+obstacle:
+  - shape: {name: linestring, vertices: [[5, 0], [5, 10]]}
+    state: [0, 0, 0]
+""",
+    )
+    batch = env.to_gpu(device=device, dtype=torch.float32)
+
+    def unexpected_cast(*args, **kwargs):
+        pytest.fail("redundant cast")
+
+    monkeypatch.setattr(ray_cast2d_batch, "_crossings", unexpected_cast)
+    monkeypatch.setattr(ray_casting_2d, "cast_ray_segments", unexpected_cast)
+    batch.sync_to(env)
+    assert env.robot.lidar.valid.all()
+    assert env.robot.get_lidar_detected_objects() == env.obstacle_list
+
+
+@pytest.mark.parametrize("device", _devices())
+@pytest.mark.parametrize("kind", ["lidar2d", "fmcw_lidar2d"])
+def test_sync_lidar_noisy_scan_after_place(tmp_path, device, kind, monkeypatch):
+    """The measured ranges and the hits on the wall belong to the same scan."""
+    env = _make(
+        tmp_path,
+        f"""
+robot:
+  - kinematics: {{name: diff}}
+    state: [1, 1, 0]
+    unobstructed: true
+    sensors:
+      - {{name: {kind}, number: 5, angle_range: 0.5, offset: [0.5, 0, -1.5707963267948966],
+          noise: true, std: 0.2, angle_std: 0.05}}
+obstacle:
+  - shape: {{name: linestring, vertices: [[6, 0], [6, 10]]}}
+    state: [0, 0, 0]
+""",
+    )
+    robot, wall = env.objects
+    lidar = robot.lidar
+    previous = lidar._geometry
+    batch = env.to_gpu(num_envs=2, device=device, dtype=torch.float64, seed=17)
+    mask = [[False, False], [True, False]]
+    state = batch.state.clone()
+    state[1, 0, :3] = state.new_tensor([2, 4, np.pi / 2])
+    batch.place(mask, state)
+    with monkeypatch.context() as patch:
+        patch.setattr(lidar, "step", lambda *_: pytest.fail("CPU rescan"))
+        patch.setattr(batch, "_cast", lambda *_: pytest.fail("batch rescan"))
+        batch.sync_to(env, 1)
+    np.testing.assert_array_equal(lidar.range_data, batch.lidar[1, 0].cpu().numpy())
+    np.testing.assert_allclose(lidar.lidar_origin.ravel(), [2, 4.5, 0], atol=1e-12)
+    assert lidar._geometry is not previous
+    assert robot.lidar_detect_object(wall)
+    # The noisy measurements do not end on the wall, the original rays do.
+    assert not np.allclose(lidar.range_data, lidar._hit_ranges)
+    np.testing.assert_allclose(lidar._hit_ranges * np.cos(lidar.cast_angles), 4)
+    # A later partial cast must not change the CPU snapshot.
+    state[1, 0, 0] = 3
+    batch.place(mask, state)
+    assert robot.lidar_detect_object(wall)
+    np.testing.assert_array_equal(lidar.state, robot.state[:3])
 
 
 def test_scan_noise_is_drawn_on_the_device(tmp_path):
@@ -551,6 +804,60 @@ def test_a_different_scene_in_every_world(tmp_path):
     # the scenes really differ
     assert not torch.allclose(genv.state[0], genv.state[1])
     assert not torch.allclose(genv.lidar[0], genv.lidar[2])
+
+
+def test_batch_requires_a_scene():
+    with pytest.raises(ValueError, match="at least one scene"):
+        BatchEnv.from_envs([], device="cpu")
+
+
+@pytest.mark.parametrize("num_envs", [0, -2, 1.5, True, np.nan, np.inf])
+def test_invalid_num_envs(tmp_path, num_envs):
+    env = _make(tmp_path, MIXED)
+    with pytest.raises(ValueError, match="num_envs"):
+        env.to_gpu(num_envs=num_envs, device="cpu")
+
+
+def test_batch_scene_count(tmp_path):
+    spec = irsim.gpu.spec_from_env(_make(tmp_path, MIXED))
+    with pytest.raises(ValueError, match="multiple of the number of scenes"):
+        BatchEnv([spec, spec], num_envs=3, device="cpu")
+
+
+@pytest.mark.parametrize("device", _devices())
+def test_batch_sensor_metadata(tmp_path, device):
+    env = _make(tmp_path, CROWD)
+    first, other = irsim.gpu.spec_from_env(env), irsim.gpu.spec_from_env(env)
+    first["sensors"][0]["calibration"] = np.array([1, 2])
+    other["sensors"][0]["calibration"] = np.array([3, 4])
+    other["sensors"][0]["offset"] = other["sensors"][0]["offset"] + 1e-13
+
+    batch = BatchEnv([first, other], num_envs=np.int64(4), device=device)
+    assert batch.B == 4
+    assert len(batch.sensor_groups) == 1
+    assert batch.sensor_groups[0]["obj"].tolist() == list(range(12))
+    assert torch.equal(batch.lidar[0], batch.lidar[1])
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("obj", 1), ("pos", 1), ("number", 31), ("offset", [0.1, 0, 0.200000001])],
+)
+def test_batch_sensor_mismatch(tmp_path, field, value):
+    env = _make(tmp_path, MIXED)
+    first, other = irsim.gpu.spec_from_env(env), irsim.gpu.spec_from_env(env)
+    other["sensors"][0][field] = value
+    with pytest.raises(ValueError, match="scene 1 differs from scene 0 in its sensors"):
+        BatchEnv([first, other], device="cpu")
+
+
+@pytest.mark.parametrize("field", ["pos", "number"])
+def test_batch_sensor_missing_field(tmp_path, field):
+    env = _make(tmp_path, MIXED)
+    first, other = irsim.gpu.spec_from_env(env), irsim.gpu.spec_from_env(env)
+    del other["sensors"][0][field]
+    with pytest.raises(ValueError, match=f"scene 1.*{field}"):
+        BatchEnv([first, other], device="cpu")
 
 
 def test_scenes_with_different_objects_are_refused(tmp_path):
@@ -1017,6 +1324,72 @@ obstacle:
   - shape: {name: circle, radius: 0.7}
     state: [7.2, 6.8, 0]
 """
+
+
+@pytest.mark.parametrize("device", _devices())
+@pytest.mark.parametrize("update", ["sequential", "synchronous"])
+@pytest.mark.parametrize("behavior", ["rvo", "sfm", "fallback"])
+def test_negative_action_index_overrides_behavior(
+    tmp_path, monkeypatch, device, update, behavior
+):
+    from irsim.lib.behavior.behavior_registry import behaviors_map
+
+    def fallback(**kwargs):
+        return np.array([[0.75], [0.0]])
+
+    monkeypatch.setitem(behaviors_map, ("omni", "fallback"), fallback)
+    env = _make(tmp_path, KEEP_AWAY.replace("gpu_test_keep_away, gain: 0.8", behavior))
+    batch = env.to_gpu(device=device, reactive_update=update, cpu_behaviors=True)
+    # The last object is an obstacle, so -2 selects the last robot.
+    batch.step([[0, 0.5]], action_index=[-2])
+    assert batch.velocity[0, 3, :2].tolist() == [0, 0.5]
+
+
+def test_action_index_out_of_bounds(tmp_path):
+    batch = _make(tmp_path, MIXED).to_gpu(device="cpu")
+    for index in (-batch.n_obj - 1, batch.n_obj):
+        with pytest.raises(IndexError):
+            batch.step([[0, 0]], action_index=[index])
+
+
+@pytest.fixture
+def slot_group_scene(monkeypatch):
+    from irsim.lib.behavior.behavior_registry import group_behaviors_map
+
+    def slots(members, **kwargs):
+        return [np.array([[i / 4], [0.0]]) for i, _ in enumerate(members, 1)]
+
+    monkeypatch.setitem(group_behaviors_map, ("omni", "slots"), slots)
+    return KEEP_AWAY.replace(
+        "behavior: {name: gpu_test_keep_away, gain: 0.8}",
+        "group_behavior: {name: slots}",
+    )
+
+
+@pytest.mark.parametrize("device", _devices())
+def test_cpu_group_actions_after_member_deletion(tmp_path, slot_group_scene, device):
+    envs = [_make(tmp_path, slot_group_scene) for _ in range(2)]
+    for slot, env in enumerate(envs):
+        env.delete_object(env.robot_list[slot].id)
+
+    # The same live indices refer to different group members in the two worlds.
+    batch = BatchEnv.from_envs(envs, cpu_behaviors=True, device=device)
+    for env in envs:
+        env.step()
+    expected = [[o.velocity[0, 0] for o in env.robot_list] for env in envs]
+    assert expected == [[0.5, 0.75, 1], [0.25, 0.75, 1]]
+    batch.step()
+    assert batch.velocity[:, :3, 0].tolist() == expected
+
+
+@pytest.mark.parametrize("device", _devices())
+def test_explicit_group_order_in_short_spec(tmp_path, slot_group_scene, device):
+    env = _make(tmp_path, slot_group_scene)
+    spec = irsim.gpu.spec_from_env(env, cpu_behaviors=True)
+    spec["groups"][0]["members"] = [3, 1]
+    batch = BatchEnv(spec, cpu_envs=[env], device=device)
+    batch.step()
+    assert batch.velocity[0, :4, 0].tolist() == [0, 0.5, 0, 0.25]
 
 
 def _trajectory(make, steps):
