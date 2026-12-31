@@ -49,6 +49,10 @@ msgid "Creating Multiple Environments"
 msgstr "创建多个环境"
 
 #: ../../source/usage/multiple_environments.md:23
+msgid "For batched simulation, `BatchEnv.from_envs()` needs at least one scene. By default it creates one world per scene. If you specify `num_envs`, use a positive multiple of the scene count. Scenes must have the same sensors in the same slots on the same objects, with matching scan settings. Extra sensor metadata in a scene specification does not affect this check."
+msgstr "批量仿真时，`BatchEnv.from_envs()` 至少需要一个场景，默认每个场景创建一个仿真世界。若指定 `num_envs`，其值必须是场景数的正整数倍。各场景中对应对象的传感器类型、安装槽位和扫描参数必须一致。场景配置中传感器的额外元数据不参与比较。"
+
+#: ../../source/usage/multiple_environments.md:23
 msgid "Isolated Parameters"
 msgstr "参数隔离"
 

@@ -86,6 +86,7 @@ from irsim.gpu.rvo import rvo_velocity, velocity_xy
 from irsim.gpu.sfm import PARAMS as SFM_PARAMS
 from irsim.gpu.sfm import read_params as read_sfm_params
 from irsim.gpu.sfm import sfm_group_velocity, sfm_velocity
+from irsim.util.util import check_number
 
 ORIGIN_EPS = 1e-9  # irsim.lib.algorithm.ray_casting_2d.ORIGIN_EPS
 _NEIGHBOURS = (-1, 0, 1)
@@ -415,10 +416,33 @@ _SAME = (
 )  # fmt: skip
 
 
+_SCAN_FIELDS = (
+    "kind", "has_velocity", "motion_compensate", "velocity_std",
+    "K", "range_min", "range_max", "std", "angle_std",
+)  # fmt: skip
+
+
+def _sensor_layout(sensors, scene):
+    """Keep the ordered mounts separate from the scan settings shared by a group."""
+    layout = []
+    for i, sen in enumerate(sensors):
+        try:
+            fields = tuple(sen["number" if k == "K" else k] for k in _SCAN_FIELDS)
+            offset = tuple(np.round(sen["offset"], 12))
+            key = fields, sen["angle_min"], sen["angle_max"], offset
+            layout.append((key, (sen["obj"], sen["pos"])))
+        except KeyError as exc:
+            raise ValueError(
+                f"BatchEnv: scene {scene} sensor {i} is missing {exc}"
+            ) from exc
+    return layout
+
+
 def _check_same_structure(specs):
     """Scenes batched together must have the same objects (kinematics, limits, shape kind and vertex count,
     sensors, behaviour); poses, goals, radii and vertex positions may differ."""
     first = specs[0]
+    layout = _sensor_layout(first["sensors"], 0)
     for k, sp in enumerate(specs[1:], start=1):
         if (
             len(sp["names"]) != len(first["names"])
@@ -455,12 +479,9 @@ def _check_same_structure(specs):
                 raise ValueError(
                     f"BatchEnv: scene {k} differs from scene 0 in the shape of object {i}"
                 )
-        sen = [{**d, "offset": tuple(np.round(d["offset"], 12))} for d in sp["sensors"]]
-        ref = [
-            {**d, "offset": tuple(np.round(d["offset"], 12))} for d in first["sensors"]
-        ]
-        if sen != ref:
+        if _sensor_layout(sp["sensors"], k) != layout:
             raise ValueError(f"BatchEnv: scene {k} differs from scene 0 in its sensors")
+    return layout
 
 
 # --------------------------------------------------------------- tensor geometry
@@ -595,14 +616,22 @@ class BatchEnv:
         cpu_envs=None,
     ):
         specs = [spec] if isinstance(spec, dict) else list(spec)
+        if not specs:
+            raise ValueError("BatchEnv: at least one scene is required")
         spec = specs[0]
         n_scene = len(specs)
-        num_envs = n_scene if num_envs is None else int(num_envs)
+        num_envs = n_scene if num_envs is None else num_envs
+        count = check_number(num_envs, "num_envs", low=1, context="BatchEnv")
+        if isinstance(num_envs, bool | np.bool_) or count % 1 != 0:
+            raise ValueError(
+                f"BatchEnv: num_envs must be a positive integer, got {num_envs!r}"
+            )
+        num_envs = int(num_envs)
         if num_envs % n_scene:
             raise ValueError(
                 f"BatchEnv: num_envs ({num_envs}) must be a multiple of the number of scenes ({n_scene})"
             )
-        _check_same_structure(specs)
+        sensor_layout = _check_same_structure(specs)
         slots = max(sp["goals"].shape[1] for sp in specs)
 
         def pw(key):
@@ -618,7 +647,7 @@ class BatchEnv:
             a = np.stack(parts)
             return np.tile(a, (num_envs // n_scene,) + (1,) * (a.ndim - 1))
 
-        self.B, self.n_obj = int(num_envs), len(spec["names"])
+        self.B, self.n_obj = num_envs, len(spec["names"])
         self.device, self.dtype = torch.device(device), dtype
         self.dt, self.mode, self.names = spec["dt"], spec["mode"], list(spec["names"])
         self.chunk_elements = chunk_elements
@@ -869,61 +898,18 @@ class BatchEnv:
 
         # ---- sensors, grouped by identical configuration
         groups: dict = {}
-        for sen in spec["sensors"]:
-            key = (
-                sen["number"],
-                sen["range_min"],
-                sen["range_max"],
-                sen["angle_min"],
-                sen["angle_max"],
-                tuple(np.round(sen["offset"], 12)),
-                sen["std"],
-                sen["angle_std"],
-                sen["kind"],
-                sen["has_velocity"],
-                sen["motion_compensate"],
-                sen["velocity_std"],
-            )
-            groups.setdefault(key, []).append((sen["obj"], sen["pos"]))
+        for key, carrier in sensor_layout:
+            groups.setdefault(key, []).append(carrier)
         self.sensor_groups = []
-        for (
-            number,
-            rmin,
-            rmax,
-            amin,
-            amax,
-            offset,
-            std,
-            astd,
-            kind,
-            has_velocity,
-            compensate,
-            vstd,
-        ), carriers in groups.items():
-            objs = [c[0] for c in carriers]
+        for (fields, amin, amax, offset), carriers in groups.items():
+            config = dict(zip(_SCAN_FIELDS, fields, strict=True))
             self.sensor_groups.append(
                 {
-                    "obj": tl(objs),
+                    "obj": tl([c[0] for c in carriers]),
                     "pos": [c[1] for c in carriers],
-                    "kind": kind,
-                    "has_velocity": has_velocity,
-                    "motion_compensate": compensate,
-                    "velocity_std": vstd,
-                    "K": number,
-                    "range_min": rmin,
-                    "range_max": rmax,
-                    "std": std,
-                    "angle_std": astd,
+                    **config,
                     "offset": t(offset),
-                    "angles": torch.as_tensor(
-                        np.linspace(amin, amax, num=number), dtype=dtype, device=dev
-                    ),
-                    "ranges": torch.full(
-                        (B, len(objs), number), rmax, dtype=dtype, device=dev
-                    ),
-                    "valid": torch.zeros(
-                        B, len(objs), number, dtype=torch.bool, device=dev
-                    ),
+                    "angles": t(np.linspace(amin, amax, config["K"])),
                 }
             )
         #: contact solver and contact readings (``collision_mode: contact``), else ``None``
