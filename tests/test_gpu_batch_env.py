@@ -269,6 +269,48 @@ def test_float32_stays_close(tmp_path):
     _compare(env, genv, 150, actions=True, tol_state=5e-4, tol_scan=5e-3, flags=False)
 
 
+@pytest.mark.parametrize("device", _devices())
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+def test_set_goal_from_full_state(tmp_path, device, dtype):
+    batch = _make(tmp_path, MIXED).to_gpu(num_envs=2, device=device, dtype=dtype)
+    goal = batch.state[1, 1:2].clone()
+    goal[0, 3] = 0.25  # Ackermann steering is part of the state only.
+    expected = batch.goals.clone()
+    expected[1, 1, 0] = goal[0, :3]
+
+    batch.set_goal([1], goal, env_index=[1], init=True)
+    assert torch.equal(batch.goals, expected)
+    assert batch.goal_dim[1, 1] == 3
+
+    batch.set_goal([1], [[2.0, 3.0]], env_index=[1])
+    assert batch.goal_dim[1, 1] == 2
+    batch.reset([1])
+    assert torch.equal(batch.goals, expected)
+    assert batch.goal_dim[1, 1] == 3
+
+
+@pytest.mark.parametrize("device", _devices())
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+def test_place_with_full_state_goal(tmp_path, device, dtype):
+    env = _make(tmp_path, MIXED)
+    batch = env.to_gpu(num_envs=2, device=device, dtype=dtype)
+    reference = env.to_gpu(num_envs=2, device=device, dtype=dtype)
+    mask = torch.zeros_like(batch.stop)
+    mask[1, 1] = True
+    goal = batch.state.clone()
+    state = batch.state.clone()
+    state[1, 1, 0] += 1
+    state[1, 1, 3] = 0.25
+
+    batch.place(mask, state, goal=goal)
+    reference.place(mask, state, goal=goal[..., :3])
+    assert torch.equal(batch.state, state)
+    assert torch.equal(batch.goals, reference.goals)
+    assert torch.equal(batch.goal_dim, reference.goal_dim)
+    assert torch.equal(batch.lidar, reference.lidar)
+    assert not torch.equal(batch.lidar[0], batch.lidar[1])
+
+
 def test_reset_set_state_and_sync(tmp_path):
     env = _make(tmp_path, MIXED)
     genv = env.to_gpu(num_envs=4, device="cpu", dtype=torch.float64)
